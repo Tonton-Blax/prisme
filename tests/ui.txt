@@ -1,0 +1,884 @@
+# Lot 5: embedded English panel, gestures, pages, LEDs and announcements.
+wait 700
+expect page 0
+expect row 0
+expect focus 0
+expect param 0
+expect value 32
+expect cell0 32
+expect led_home 1
+expect led_sel 0
+expect dim_sel 1
+shot home.png
+# Signed values stop at zero, then go negative.
+spin K1 -100
+wait 70
+expect value 0
+spin K1 -100
+wait 70
+expect value -100
+wait 30
+shot home_negative.png
+spin K1 200
+wait 70
+expect value 0
+# PM Amount is the same cell on HOME and EDIT (alias).
+spin K1 2
+wait 70
+expect value 2
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+spin SELECT 4
+wait 20
+expect row 4
+expect param 0
+expect value 2
+spin K1 1
+wait 70
+expect value 3
+tap HOME
+wait 20
+expect page 0
+expect row 0
+expect param 0
+expect value 3
+# SEL tap locks the source; SEL held during rotation is temporary.
+tap SEL
+wait 20
+expect source 1
+expect param 1
+expect value 2
+expect led_sel 1
+tap EDIT
+wait 20
+expect source 0
+tap HOME
+wait 20
+tap SEL
+wait 20
+expect source 1
+expect param 1
+spin K1 1
+wait 70
+expect value 3
+tap SEL
+wait 20
+expect source 0
+expect param 0
+expect value 3
+press SEL
+turn K1 -1
+expect param 1
+expect value 2
+release SEL
+wait 20
+expect source 0
+expect param 0
+expect value 3
+# EDIT sources: PM Source includes OSC1..OSC4 and X1..X4 with CC at focus.
+setcc 4 119
+wait 20
+tap EDIT
+wait 20
+spin SELECT -1
+wait 20
+expect row 3
+expect param 1
+expect value 2
+turn K1 3 22
+wait 70
+expect value 5
+spin K1 13
+wait 70
+expect value 18
+wait 30
+shot edit_source_cc119.png
+# GLASS starts with PM Mod VEL 100. PM Mod skips oscillators: VEL -> KEY ->
+# ... X4, then OFF -> E1 through SEL+K.
+spin SELECT 2
+wait 20
+expect row 5
+expect param 18
+expect value 100
+press SEL
+spin K1 1
+wait 70
+expect param 17
+expect value 14
+release SEL
+wait 20
+expect source 0
+expect param 18
+expect value 100
+tap SEL
+wait 20
+expect source 1
+expect param 17
+expect value 14
+spin K1 4
+wait 70
+expect value 18
+spin K1 -100
+wait 70
+expect value 0
+spin K1 1
+wait 70
+expect value 5
+wait 30
+shot edit_pmmod_cc119.png
+tap SEL
+wait 20
+expect source 0
+expect param 18
+
+# ---- HOME Color = PD Source shortcut, legend PD; SEL held = fine; PD A/B marker ----
+reboot
+wait 300
+tap HOME
+wait 20
+spin SELECT 1
+wait 20
+expect row 1
+expect param 2
+expect value 9
+expect dim_sel 1
+tap SEL
+wait 20
+expect source 1
+expect param 4
+expect value 6
+expect led_sel 1
+spin K1 1
+wait 70
+expect value 7
+wait 30
+shot home_color_pd.png
+tap SEL
+wait 20
+expect source 0
+expect param 2
+expect value 9
+expect led_sel 0
+press SEL
+spin K1 -1
+wait 70
+expect param 4
+expect value 6
+release SEL
+wait 20
+expect source 0
+expect param 2
+expect value 9
+# SEL held suspends acceleration for continuous settings (EDIT Fine).
+tap EDIT
+wait 20
+expect page 1
+spin SELECT 1
+wait 20
+expect row 1
+expect param 9
+expect value 0
+wait 80
+turn K1 3 22
+wait 70
+expect value 11
+wait 80
+press SEL
+turn K1 3 22
+expect param 9
+expect value 14
+release SEL
+wait 20
+expect source 0
+expect param 9
+expect value 14
+# PD distinct shapes show the A/B F/2 marker.
+tap FX
+wait 20
+expect page 2
+expect row 0
+spin SELECT 4
+wait 20
+expect row 4
+expect param 6
+spin K1 -4
+wait 70
+expect value 1
+wait 30
+shot pd_ab.png
+spin SELECT -4
+wait 20
+expect row 0
+wait 30
+shot pd_ab_shortcut.png
+
+# ---- FX: PD existing routing, FILTER, bypass and four links ----
+reboot
+wait 300
+setcc 4 119
+wait 20
+tap FX
+wait 20
+expect page 2
+expect row 0
+expect param 2
+expect value 9
+wait 30
+shot pd.png
+press SEL
+spin K1 1
+wait 70
+expect param 4
+expect value 7
+release SEL
+wait 20
+expect source 0
+expect param 2
+expect value 9
+press SEL
+spin K1 100
+wait 70
+expect value 12
+release SEL
+wait 20
+expect source 0
+expect param 2
+spin SELECT 1
+wait 20
+expect row 1
+expect param 3
+expect value 0
+spin K1 -5
+wait 70
+expect value -5
+wait 30
+shot pd_negative.png
+spin K1 10
+wait 70
+expect value 0
+# FX toggles when already on PD/FILTER, recalls last section otherwise.
+tap FX
+wait 20
+expect page 3
+expect fxlast 1
+spin SELECT 1
+wait 20
+expect row 1
+tap HOME
+wait 20
+expect page 0
+tap FX
+wait 20
+expect page 3
+expect row 1
+tap FX
+wait 20
+expect page 2
+expect row 1
+tap EDIT
+wait 20
+tap FX
+wait 20
+expect page 2
+expect row 1
+tap FX
+wait 20
+expect page 3
+expect row 1
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 1
+# FILTER Filter row: Cutoff / Res / Drive / On-Off.
+spin SELECT -1
+wait 20
+expect row 0
+expect param 102
+expect value 86
+spin K1 -100
+wait 70
+expect cell0 0
+spin K1 100
+wait 70
+expect cell0 100
+spin K2 100
+wait 70
+expect cell1 100
+spin K3 50
+wait 70
+expect cell2 50
+spin K4 1
+wait 70
+expect cell3 1
+expect dirty 1
+wait 30
+shot filter_max.png
+spin K1 -50
+wait 70
+expect cell0 50
+spin K2 -50
+wait 70
+expect cell1 50
+spin K3 -20
+wait 70
+expect cell2 30
+turn ALGO -2
+wait 20
+expect focus 0
+wait 30
+shot filter_active.png
+turn ALGO 3
+wait 20
+expect focus 3
+spin K4 -1
+wait 70
+expect cell3 0
+wait 30
+shot filter_bypass.png
+spin K4 1
+wait 70
+expect cell3 1
+# Cutoff Mod: four links, source + signed depth together; Mod Source without SEL.
+spin SELECT 1
+wait 20
+expect row 1
+turn ALGO 2
+wait 20
+expect focus 1
+press SEL
+spin K2 1
+wait 70
+expect param 106
+expect value 5
+release SEL
+wait 20
+expect source 0
+spin K2 50
+wait 70
+expect param 110
+expect value 50
+expect cell1 50
+spin SELECT 1
+wait 20
+expect row 2
+expect cell0 14
+expect cell1 5
+expect cell2 0
+expect cell3 0
+spin K1 14
+wait 70
+expect cell0 18
+spin K4 10
+wait 70
+expect cell3 14
+spin SELECT -1
+wait 20
+expect row 1
+spin K1 100
+wait 70
+expect cell0 100
+spin K2 -100
+wait 70
+expect cell1 0
+spin K2 -50
+wait 70
+expect cell1 -50
+spin K3 75
+wait 70
+expect cell2 75
+spin K4 60
+wait 70
+expect cell3 60
+turn ALGO 1
+wait 20
+expect focus 0
+wait 30
+shot filter_cutmod.png
+spin SELECT 1
+wait 20
+expect row 2
+wait 30
+shot filter_modsrc.png
+
+# ---- ENV/LFO and GLO pages: five SELECT lines, contextual disabling ----
+reboot
+wait 300
+tap GLO
+wait 20
+expect page 6
+expect focus 0
+spin SELECT 1
+wait 20
+expect page 7
+spin SELECT 1
+wait 20
+expect page 8
+spin SELECT 1
+wait 20
+expect page 9
+spin SELECT 1
+wait 20
+expect page 10
+spin SELECT 1
+wait 20
+expect page 6
+spin SELECT -1
+wait 20
+expect page 10
+spin SELECT -1
+wait 20
+expect page 9
+spin SELECT -1
+wait 20
+expect page 8
+spin SELECT -1
+wait 20
+expect page 7
+spin SELECT -1
+wait 20
+expect page 6
+# K/ALGORITHM alone choose the column; page order never depends on focus.
+turn ALGO 2
+wait 20
+expect focus 2
+expect page 6
+spin SELECT 1
+wait 20
+expect page 7
+expect focus 2
+spin SELECT -1
+wait 20
+expect page 6
+expect focus 2
+turn ALGO 1
+wait 20
+expect focus 3
+spin SELECT 1
+wait 20
+expect page 7
+expect focus 3
+turn ALGO 1
+wait 20
+expect focus 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 2
+wait 30
+shot glo_sound.png
+spin K1 1
+wait 70
+expect cell0 1
+tap ENV
+wait 20
+expect page 4
+wait 30
+shot env_normal.png
+tap GLO
+wait 20
+expect page 7
+expect focus 0
+spin K2 1
+wait 70
+expect cell1 1
+expect focus 1
+wait 30
+shot glo_sound_snappy.png
+tap ENV
+wait 20
+wait 30
+shot env_snappy.png
+tap GLO
+wait 20
+expect page 7
+spin K2 1
+wait 70
+expect cell1 2
+expect focus 1
+wait 30
+shot glo_sound_analog.png
+tap ENV
+wait 20
+wait 30
+shot env_analog.png
+tap LFO
+wait 20
+expect page 5
+wait 30
+shot lfo.png
+tap GLO
+wait 20
+expect page 7
+spin K3 100
+wait 70
+expect cell2 100
+spin K4 46
+wait 70
+expect cell3 48
+expect focus 3
+wait 30
+shot glo_sound_max.png
+turn ALGO -1
+wait 20
+expect focus 2
+wait 30
+shot glo_sound_spread.png
+turn ALGO 1
+wait 20
+expect focus 3
+# Bidirectional page rotations after several edits.
+spin SELECT 1
+wait 20
+expect page 8
+expect focus 3
+spin SELECT 1
+wait 20
+expect page 9
+spin SELECT 1
+wait 20
+expect page 10
+spin SELECT 1
+wait 20
+expect page 6
+spin SELECT -1
+wait 20
+expect page 10
+spin SELECT -1
+wait 20
+expect page 9
+spin SELECT -1
+wait 20
+expect page 8
+spin SELECT -1
+wait 20
+expect page 7
+expect focus 3
+spin SELECT 1
+wait 20
+expect page 8
+spin SELECT -1
+wait 20
+expect page 7
+expect cell0 1
+expect cell1 2
+expect cell2 100
+expect cell3 48
+# FILTER keeps the Ladder model, cutoff in kHz and the four-pole response.
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+spin K4 1
+wait 70
+spin K1 -50
+wait 70
+spin K2 50
+wait 70
+turn ALGO -1
+wait 20
+expect focus 0
+wait 30
+shot filter_ladder.png
+# Back to GLO Sound (last GLO page), then Play -> Mono -> Sound.
+tap GLO
+wait 20
+expect page 7
+spin SELECT -1
+wait 20
+expect page 6
+expect focus 0
+spin K1 1
+wait 70
+expect cell0 1
+expect focus 0
+spin SELECT 1
+wait 20
+expect page 7
+spin K3 1
+wait 70
+expect cell2 100
+expect focus 2
+wait 30
+shot glo_sound_mono.png
+
+# ---- GLO Play: Quietest, contextual disabling, preserved values ----
+reboot
+wait 300
+tap GLO
+wait 20
+expect page 6
+expect focus 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+expect dim_sel 0
+spin K2 1
+wait 70
+expect cell1 1
+expect focus 1
+wait 30
+shot glo_play_poly.png
+spin K3 1
+wait 70
+expect cell2 0
+spin K4 1
+wait 70
+expect cell3 0
+spin K1 1
+wait 70
+expect cell0 1
+expect cell1 1
+expect cell2 0
+expect cell3 0
+spin K2 1
+wait 70
+expect cell1 1
+spin K3 1
+wait 70
+expect cell2 1
+spin K4 100
+wait 70
+expect cell3 100
+expect focus 3
+wait 30
+shot glo_play_mono.png
+spin K1 -1
+wait 70
+expect cell0 0
+expect cell2 1
+expect cell3 100
+spin K3 1
+wait 70
+expect cell2 1
+expect focus 2
+wait 30
+shot glo_play_poly_disabled.png
+
+# ---- GLO Bend, MIDI CC119, DSP read-only ----
+reboot
+wait 300
+tap GLO
+wait 20
+expect page 6
+spin SELECT 2
+wait 20
+expect page 8
+expect cell0 1
+expect cell1 1
+expect cell2 1
+expect cell3 1
+spin K4 -1
+wait 70
+expect cell3 0
+spin K2 -1
+wait 70
+expect cell1 0
+spin K1 -1
+wait 70
+expect cell0 0
+spin K1 1
+wait 70
+expect cell0 1
+spin K2 1
+wait 70
+expect cell1 1
+turn ALGO 2
+wait 20
+expect focus 3
+wait 30
+shot glo_bend.png
+spin SELECT 1
+wait 20
+expect page 9
+expect cell0 1
+expect cell1 2
+expect cell2 11
+expect cell3 64
+spin K1 118
+wait 70
+expect cell0 119
+expect cc1 119
+wait 40
+expect synced 1
+expect snapshot 1
+wait 30
+shot glo_midi_cc119.png
+spin SELECT 1
+wait 20
+expect page 10
+spin K1 10
+wait 70
+spin K2 10
+wait 70
+spin K3 10
+wait 70
+spin K4 10
+wait 70
+expect dirty 1
+expect focus 3
+turn ALGO 1
+wait 20
+expect focus 0
+# Fresh DSP state: no edit, no dirty, periodic redraw keeps it clean.
+reboot
+wait 300
+tap GLO
+wait 20
+expect page 6
+spin SELECT 1
+wait 20
+expect page 7
+spin SELECT 1
+wait 20
+expect page 8
+spin SELECT 1
+wait 20
+expect page 9
+spin SELECT 1
+wait 20
+expect page 10
+expect dirty 0
+expect focus 0
+spin K1 10
+wait 70
+spin K2 10
+wait 70
+spin K3 10
+wait 70
+spin K4 10
+wait 70
+expect dirty 0
+expect focus 3
+wait 30
+shot glo_dsp.png
+wait 300
+expect dirty 0
+
+# ---- DSP refresh is silent; ann_where and gestures still speak ----
+reboot
+wait 300
+tap GLO
+wait 20
+listen
+wait 40
+said GLASS GLO PLAY Mode POLY
+spin SELECT -1
+wait 20
+wait 40
+said GLASS GLO DSP
+wait 700
+said_none
+where
+wait 40
+said GLASS GLO DSP
+turn ALGO 1
+wait 40
+said GLASS GLO DSP PEAK
+spin K3 10
+wait 70
+said GLASS GLO DSP XRUN
+wait 600
+said_none
+# SPREAD unavailable announces POLY ONLY.
+reboot
+wait 300
+tap GLO
+wait 20
+listen
+wait 20
+where
+wait 40
+said GLASS GLO PLAY Mode POLY
+spin SELECT 1
+wait 20
+wait 40
+said GLASS GLO SOUND Filter K35
+spin SELECT -1
+wait 20
+wait 40
+said GLASS GLO PLAY Mode POLY
+spin K1 1
+wait 70
+said GLASS GLO PLAY Mode MONO
+spin SELECT 1
+wait 20
+wait 40
+said GLASS GLO SOUND Filter K35
+turn K3 1
+wait 70
+said GLASS GLO SOUND Spread 0 % POLY ONLY
+
+# ---- English announcements and LEDs ----
+reboot
+wait 700
+listen
+where
+said GLASS HOME PM Amount OSC1 +32 %
+said_none
+tap EDIT
+wait 40
+said GLASS EDIT Ratio OSC1 1.00 x
+tap FX
+wait 40
+said GLASS FX PD Color OSC1 9 %
+tap SEL
+wait 20
+expect source 1
+expect led_sel 1
+said GLASS FX PD PD Source OSC1 E2 LOCKED
+tap SEL
+wait 20
+expect source 0
+expect led_sel 0
+press SEL
+turn K1 1
+expect param 4
+expect value 7
+release SEL
+wait 20
+expect source 0
+expect param 2
+expect value 9
+tap EDIT
+wait 20
+spin SELECT 3
+wait 20
+expect row 3
+expect dim_sel 0
+expect led_edit 1
+expect led_fx 0
+spin SELECT 1
+wait 20
+expect row 4
+expect dim_sel 1
+tap ENV
+wait 40
+said GLASS ENV Attack E1 2 ms
+tap LFO
+wait 40
+said GLASS LFO Rate L1 0.68 Hz
+tap GLO
+wait 40
+said GLASS GLO PLAY Mode POLY
+turn ALGO 3
+wait 40
+said GLASS GLO PLAY Glide OFF MONO ONLY
+turn ALGO 1
+wait 40
+said GLASS GLO PLAY Mode POLY
+tap FX
+wait 40
+said GLASS FX PD Color OSC1 9 %
+tap FX
+wait 40
+said GLASS FX FILTER Cutoff 7.90 kHz
+tap SAVE
+wait 40
+said BANK SAVED

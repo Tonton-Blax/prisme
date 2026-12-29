@@ -1,0 +1,132 @@
+wait 700
+expect page 0
+expect param 0
+expect value 32
+shot jeu.png
+key 7 down
+wait 80
+expect voices 1
+turn K1 2
+expect value 34
+expect dirty 1
+press SEL
+turn K1 1
+expect param 1
+expect value 3
+shot source.png
+release SEL
+wait 40
+expect param 0
+expect value 34
+tap SEL
+wait 40
+expect param 1
+tap SEL
+wait 40
+expect param 0
+key 7 up
+tap ENV
+turn SELECT 2
+turn K3 5
+expect focus 2
+expect param 12
+expect value 33
+shot env.png
+tap LFO
+turn ALGO 1
+expect focus 3
+shot lfo.png
+tap FX
+turn SELECT 1
+turn K1 10
+shot pd.png
+tap EDIT
+turn SELECT 1
+shot osc.png
+tap HOME
+turn PRESET 2
+turn SELECT 1
+shot brume.png
+turn PRESET -2
+tap HOME
+expect value 34
+tap SAVE
+wait 40
+expect dirty 0
+expect store_writes 1
+reboot
+wait 600
+expect value 34
+midi 90 45 64
+wait 40
+expect voices 1
+expect peak_db_min -36
+midi 80 45 00
+wait 700
+expect voices 0
+# Direction reversal and a fast turn, then exact discrete clicks.
+turn K1 3 22
+wait 60
+expect value 45
+turn K1 -1
+expect value 44
+tap EDIT
+turn K1 3 25
+wait 40
+expect value 6
+# Each page remembers its parameter. HOME always returns to PM.
+tap ENV
+turn SELECT 3
+tap LFO
+tap ENV
+expect param 13
+tap HOME
+expect param 0
+# Octave changes must not strand notes.
+key 7 down
+wait 50
+tap OCT+
+key 7 up
+wait 800
+expect voices 0
+# Lot 2: MIDI CC remap applied from snapshots, without a jump; X1..X4 sources.
+midi B0 01 7F
+wait 80
+expect x1 1000
+setcc 1 74
+wait 4
+expect x1 > 0
+wait 80
+expect x1 0
+midi B0 4A 7F
+wait 80
+expect x1 1000
+midi B0 01 00
+wait 80
+expect x1 1000
+# Pitch bend packets: max, centre and min (14-bit, smoothed, omni).
+midi E0 7F 7F
+wait 80
+expect bend 1000
+midi E0 00 40
+wait 80
+expect bend 0
+midi E0 00 00
+wait 80
+expect bend -1000
+midi E0 00 40
+wait 80
+expect bend 0
+# CC120 / CC123 still stop all notes.
+midi 90 45 64
+wait 20
+expect voices 1
+midi B5 78 00
+wait 40
+expect voices 0
+midi 90 45 64
+wait 20
+expect voices 1
+midi B2 7B 00
+wait 40
+expect voices 0

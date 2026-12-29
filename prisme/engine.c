@@ -1,0 +1,1552 @@
+#include <string.h>
+#include "app.h"
+#include "engine.h"
+#include "fastmath.h"
+#include "filter.h"
+
+#ifndef PRISME_BENCH_FILTER
+#define PRISME_BENCH_FILTER 0
+#endif
+
+/* Hundredths of the fundamental. Shape and ratio detents never accelerate. */
+const int16_t ratios[] = {25,  50,  75,  100, 125, 150, 175,  200,  250, 300,
+                          350, 400, 500, 600, 700, 800, 1000, 1200, 1600};
+const int8_t minimum[] = {-100, 0, 0, -100, 0, 0, 0, 0, 0, -99, 0, 0, 0, 0, 0, 0, 0, 0, -100};
+/* PM Source accepts the full catalogue; PD keeps the v1 source set (up to L4). */
+const int8_t maximum[] = {100, X4, 100, 100, 12, 4, 5, 100, 18, 99, 100, 100, 100, 100, 100, 3, 1, X4, 100};
+const int8_t gminimum[GLOBALS] = {0, 0, 0, 0, 0, 0, 0, 0, 0, -100, -100, -100, -100, 0, 0, 0, 0, 0, 0, 0, 0};
+const int8_t gmaximum[GLOBALS] = {1, 1, 100, 100, 100, X4, X4, X4, X4, 100, 100, 100, 100,
+                                  2, 1, 1, 1, 100, 100, 48, 15};
+/* v1 had 17 operator parameters and no bank-wide CC slots. */
+static const int8_t v1_minimum[17] = {-100, 0, 0, -100, 0, 0, 0, 0, 0, -99, 0, 0, 0, 0, 0, 0, 0};
+static const int8_t v1_maximum[17] = {100, 12, 100, 100, 12, 4, 5, 100, 18, 99, 100, 100, 100, 100, 100, 3, 1};
+
+static int control_source(int s)
+{
+    return s == NONE || (s >= E1 && s <= X4);
+}
+
+void patch_defaults(Patch *p)
+{
+    *p = (Patch){0};
+    p->g[FILTER_ON] = 0;
+    p->g[FILTER_MODEL] = FILTER_K35;
+    p->g[CUTOFF] = 100;
+    p->g[RESONANCE] = 0;
+    p->g[DRIVE] = 0;
+    for (int i = 0; i < 4; i++) {
+        p->g[CUT1_SRC + i] = NONE;
+        p->g[CUT1_DEPTH + i] = 0;
+    }
+    p->g[ENV_MODE] = ENV_NORMAL;
+    p->g[PLAY_MODE] = PLAY_POLY;
+    p->g[STEAL_MODE] = STEAL_OLDEST;
+    p->g[LEGATO] = 0;
+    p->g[GLIDE] = 0;
+    p->g[SPREAD] = 0;
+    p->g[BEND_RANGE] = 2;
+    p->g[BEND_TARGETS] = 15;
+    for (int i = 0; i < 4; i++) {
+        p->v[PM_MOD_SRC][i] = NONE;
+        p->v[PM_MOD][i] = 0;
+    }
+}
+
+int patch_valid(const Patch *p)
+{
+    for (int j = 0; j < PARAMS; j++)
+        for (int i = 0; i < 4; i++) {
+            int x = p->v[j][i];
+            if (x < minimum[j] || x > maximum[j])
+                return 0;
+            if (j == PM_MOD_SRC && !control_source(x))
+                return 0;
+        }
+    for (int j = 0; j < GLOBALS; j++) {
+        int x = p->g[j];
+        if (x < gminimum[j] || x > gmaximum[j])
+            return 0;
+        if (j >= CUT1_SRC && j <= CUT4_SRC && !control_source(x))
+            return 0;
+    }
+    return 1;
+}
+
+void bank_defaults(Bank *b)
+{
+    static const uint8_t cc[4] = BANK_CC_DEFAULT;
+    b->version = BANK_VERSION;
+    for (int k = 0; k < 4; k++)
+        factory(&b->slot[k], k);
+    memcpy(b->extcc, cc, sizeof b->extcc);
+}
+
+int bank_valid(const Bank *b)
+{
+    if (b->version != BANK_VERSION)
+        return 0;
+    for (int i = 0; i < 4; i++)
+        if (b->extcc[i] > 119)
+            return 0;
+    for (int k = 0; k < 4; k++)
+        if (!patch_valid(&b->slot[k]))
+            return 0;
+    return 1;
+}
+
+int bank_decode(Bank *out, const void *raw, uint32_t len)
+{
+    static const uint8_t cc[4] = BANK_CC_DEFAULT;
+    if (!out || !raw || len < 4)
+        return 0;
+    uint32_t version;
+    memcpy(&version, raw, sizeof version);
+    if (version == BANK_VERSION) {
+        if (len != sizeof(Bank))
+            return 0;
+        Bank tmp;
+        memcpy(&tmp, raw, sizeof tmp);
+        if (!bank_valid(&tmp))
+            return 0;
+        *out = tmp;
+        return 1;
+    }
+    if (version == BANK_VERSION_V1) {
+        if (len != sizeof(BankV1))
+            return 0;
+        BankV1 old;
+        memcpy(&old, raw, sizeof old);
+        for (int k = 0; k < 4; k++)
+            for (int j = 0; j < 17; j++)
+                for (int i = 0; i < 4; i++) {
+                    int x = old.slot[k].v[j][i];
+                    if (x < v1_minimum[j] || x > v1_maximum[j])
+                        return 0;
+                }
+        Bank tmp;
+        tmp.version = BANK_VERSION;
+        for (int k = 0; k < 4; k++) {
+            patch_defaults(&tmp.slot[k]);
+            for (int j = 0; j < 17; j++)
+                for (int i = 0; i < 4; i++)
+                    tmp.slot[k].v[j][i] = (int8_t)old.slot[k].v[j][i];
+        }
+        memcpy(tmp.extcc, cc, sizeof tmp.extcc);
+        if (!bank_valid(&tmp))
+            return 0;
+        *out = tmp;
+        return 2;
+    }
+    return 0;
+}
+
+void factory(Patch *p, int slot)
+{
+    patch_defaults(p);
+    if (slot == 0) {
+        /* GLASS: clear attack, open K35, velocity on the index and key tracking. */
+        p->v[INDEX][0] = 32;
+        p->v[INDEX][2] = 18;
+        p->v[PM_SRC][0] = O2;
+        p->v[PM_SRC][1] = O3;
+        p->v[PM_SRC][2] = O4;
+        p->v[PM_SRC][3] = O1;
+        p->v[AMOUNT][0] = 9;
+        p->v[AMOUNT][2] = 12;
+        p->v[PD_SRC][0] = E2;
+        p->v[PD_SRC][1] = L2;
+        p->v[PD_SRC][2] = E4;
+        p->v[PD_SRC][3] = L4;
+        p->v[WAVE_A][0] = SAW;
+        p->v[WAVE_A][1] = SQUARE;
+        p->v[WAVE_A][2] = HALF;
+        p->v[WAVE_A][3] = IMPULSE;
+        p->v[WAVE_B][0] = SAME;
+        p->v[WAVE_B][1] = SAME;
+        p->v[WAVE_B][2] = SAME;
+        p->v[WAVE_B][3] = SAME;
+        p->v[MIX][0] = 76;
+        p->v[MIX][2] = 32;
+        p->v[RATIO][0] = 3;
+        p->v[RATIO][1] = 7;
+        p->v[RATIO][2] = 3;
+        p->v[RATIO][3] = 11;
+        p->v[FINE][2] = 4;
+        p->v[ATTACK][0] = 4;
+        p->v[ATTACK][1] = 1;
+        p->v[ATTACK][2] = 7;
+        p->v[ATTACK][3] = 1;
+        p->v[DECAY][0] = 72;
+        p->v[DECAY][1] = 59;
+        p->v[DECAY][2] = 68;
+        p->v[DECAY][3] = 48;
+        p->v[SUSTAIN][0] = 61;
+        p->v[SUSTAIN][1] = 15;
+        p->v[SUSTAIN][2] = 28;
+        p->v[SUSTAIN][3] = 5;
+        p->v[RELEASE][0] = 61;
+        p->v[RELEASE][1] = 48;
+        p->v[RELEASE][2] = 58;
+        p->v[RELEASE][3] = 43;
+        p->v[RATE][0] = 39;
+        p->v[RATE][1] = 54;
+        p->v[RATE][2] = 47;
+        p->v[RATE][3] = 63;
+        p->v[SHAPE][1] = 1;
+        p->v[SHAPE][3] = 1;
+        p->v[PM_MOD_SRC][0] = VEL;
+        p->v[PM_MOD][0] = 100;
+        p->g[FILTER_ON] = 1;
+        p->g[FILTER_MODEL] = FILTER_K35;
+        p->g[CUTOFF] = 86;
+        p->g[RESONANCE] = 18;
+        p->g[DRIVE] = 0;
+        p->g[CUT1_SRC] = KEY;
+        p->g[CUT1_DEPTH] = 50;
+    } else if (slot == 1) {
+        /* FLINT: mono Ladder bass, Snappy envelope, legato and short glide. */
+        p->v[INDEX][0] = 50;
+        p->v[PM_SRC][0] = O2;
+        p->v[PD_SRC][0] = E1;
+        p->v[WAVE_A][0] = SAW;
+        p->v[WAVE_B][0] = SAME;
+        p->v[AMOUNT][0] = 6;
+        p->v[DEPTH][0] = 15;
+        p->v[MIX][0] = 100;
+        p->v[MIX][1] = 35;
+        p->v[MIX][2] = 60;
+        p->v[RATIO][0] = 3;
+        p->v[RATIO][1] = 3;
+        p->v[RATIO][2] = 1;
+        p->v[ATTACK][0] = 1;
+        p->v[ATTACK][1] = 0;
+        p->v[ATTACK][2] = 0;
+        p->v[DECAY][0] = 62;
+        p->v[DECAY][1] = 55;
+        p->v[DECAY][2] = 50;
+        p->v[SUSTAIN][0] = 60;
+        p->v[SUSTAIN][1] = 25;
+        p->v[SUSTAIN][2] = 75;
+        p->v[RELEASE][0] = 45;
+        p->v[RELEASE][1] = 40;
+        p->v[RELEASE][2] = 45;
+        p->g[FILTER_ON] = 1;
+        p->g[FILTER_MODEL] = FILTER_LADDER;
+        p->g[CUTOFF] = 52;
+        p->g[RESONANCE] = 15;
+        p->g[DRIVE] = 20;
+        p->g[CUT1_SRC] = E1;
+        p->g[CUT1_DEPTH] = 30;
+        p->g[CUT2_SRC] = VEL;
+        p->g[CUT2_DEPTH] = 15;
+        p->g[ENV_MODE] = ENV_SNAPPY;
+        p->g[PLAY_MODE] = PLAY_MONO;
+        p->g[LEGATO] = 1;
+        p->g[GLIDE] = 40;
+    } else if (slot == 2) {
+        /* MIST: stereo Analog pad, K35 animated by LFO1 and X1, alternating
+           PD shapes SAW/SQUARE kept from v1. */
+        p->v[INDEX][0] = 12;
+        p->v[INDEX][2] = 18;
+        p->v[PM_SRC][0] = O2;
+        p->v[PM_SRC][1] = O3;
+        p->v[PM_SRC][2] = O4;
+        p->v[PM_SRC][3] = O1;
+        p->v[AMOUNT][0] = 43;
+        p->v[AMOUNT][2] = 12;
+        p->v[PD_SRC][0] = L1;
+        p->v[PD_SRC][1] = L2;
+        p->v[PD_SRC][2] = E4;
+        p->v[PD_SRC][3] = L4;
+        p->v[WAVE_A][0] = SAW;
+        p->v[WAVE_A][1] = SQUARE;
+        p->v[WAVE_A][2] = HALF;
+        p->v[WAVE_A][3] = IMPULSE;
+        p->v[WAVE_B][0] = SQUARE;
+        p->v[WAVE_B][1] = SAME;
+        p->v[WAVE_B][2] = SAME;
+        p->v[WAVE_B][3] = SAME;
+        p->v[DEPTH][0] = 28;
+        p->v[DEPTH][2] = 47;
+        p->v[MIX][0] = 76;
+        p->v[MIX][2] = 32;
+        p->v[RATIO][0] = 3;
+        p->v[RATIO][1] = 7;
+        p->v[RATIO][2] = 3;
+        p->v[RATIO][3] = 11;
+        p->v[FINE][2] = 4;
+        p->v[ATTACK][0] = 55;
+        p->v[ATTACK][1] = 1;
+        p->v[ATTACK][2] = 59;
+        p->v[ATTACK][3] = 1;
+        p->v[DECAY][0] = 72;
+        p->v[DECAY][1] = 59;
+        p->v[DECAY][2] = 68;
+        p->v[DECAY][3] = 48;
+        p->v[SUSTAIN][0] = 61;
+        p->v[SUSTAIN][1] = 15;
+        p->v[SUSTAIN][2] = 28;
+        p->v[SUSTAIN][3] = 5;
+        p->v[RELEASE][0] = 81;
+        p->v[RELEASE][1] = 48;
+        p->v[RELEASE][2] = 58;
+        p->v[RELEASE][3] = 43;
+        p->v[RATE][0] = 39;
+        p->v[RATE][1] = 54;
+        p->v[RATE][2] = 47;
+        p->v[RATE][3] = 63;
+        p->v[SHAPE][1] = 1;
+        p->v[SHAPE][3] = 1;
+        p->g[FILTER_ON] = 1;
+        p->g[FILTER_MODEL] = FILTER_K35;
+        p->g[CUTOFF] = 58;
+        p->g[RESONANCE] = 24;
+        p->g[DRIVE] = 12;
+        p->g[CUT1_SRC] = L1;
+        p->g[CUT1_DEPTH] = 22;
+        p->g[CUT2_SRC] = X1;
+        p->g[CUT2_DEPTH] = 35;
+        p->g[ENV_MODE] = ENV_ANALOG;
+        p->g[SPREAD] = 80;
+    } else {
+        /* SINE: neutral single-operator tuning reference, filter off, A4 = 440 Hz. */
+        p->v[MIX][0] = 76;
+        p->v[RATIO][0] = 3;
+        p->v[SUSTAIN][0] = 100;
+    }
+}
+
+int duration_ms(int x)
+{
+    return 2 + (int)(fm_exp2f(0.13f * x) - 0.5f);
+}
+int rate_centi(int x)
+{
+    return (int)(5.0f * fm_exp2f(0.0964f * x) + 0.5f);
+}
+/* Mode-specific ADSR durations, shared by the engine and the future UI.
+ * Normal keeps duration_ms exactly. Snappy halves the attack and scales
+ * decay and release by 0.65. Analog rounds the attack and stretches decay
+ * and release by 1.25. Whole milliseconds are rounded half up and floored
+ * at 1 ms (more than one control tick at 44.1 kHz). */
+int env_time_ms(int mode, int stage, int x)
+{
+    int d = duration_ms(x);
+    int ms = d;
+    if (mode == ENV_SNAPPY) {
+        if (stage == ENV_STAGE_ATTACK)
+            ms = (d + 1) / 2;
+        else
+            ms = (d * 65 + 50) / 100;
+    } else if (mode == ENV_ANALOG) {
+        if (stage == ENV_STAGE_ATTACK)
+            ms = d;
+        else
+            ms = (d * 125 + 50) / 100;
+    }
+    return ms < 1 ? 1 : ms;
+}
+/* Glide Off..2 s: exponential feel, exact 0 at Off and 2000 ms at 100. */
+int glide_ms(int x)
+{
+    if (x <= 0)
+        return 0;
+    if (x >= 100)
+        return 2000;
+    float v = 1.f + 1999.f * (fm_exp2f(0.11f * x) - 1.f) * (1.f / 2047.f);
+    int ms = (int)(v + .5f);
+    if (ms < 1)
+        ms = 1;
+    else if (ms > 2000)
+        ms = 2000;
+    return ms;
+}
+
+#define INLINE static inline __attribute__((always_inline))
+static float cosine[1025], bend[5][257];
+INLINE float unit(float x)
+{
+    return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+/* Analog decay/release: normalised 2^(-4u) reaching zero exactly at u = 1.
+ * The exponential is bounded, monotonic and needs no libm. */
+#define ENV_ANALOG_K 4.f
+#define ENV_ANALOG_END 0.0625f
+/* Normalised stage curve: attack rises 0 -> 1, decay and release fall 1 -> 0.
+ * Snappy decay is curved (1-u)^2, Analog attack is rounded 1-(1-u)^2 and its
+ * decay/release are exponential with a deterministic end. */
+float env_curve(int mode, int stage, float u)
+{
+    if (u <= 0.f)
+        u = 0.f;
+    else if (u >= 1.f)
+        u = 1.f;
+    if (mode == ENV_SNAPPY) {
+        if (stage == ENV_STAGE_ATTACK)
+            return u;
+        if (stage == ENV_STAGE_DECAY) {
+            float r = 1.f - u;
+            return r * r;
+        }
+        return 1.f - u;
+    }
+    if (mode == ENV_ANALOG) {
+        if (stage == ENV_STAGE_ATTACK) {
+            float r = 1.f - u;
+            return 1.f - r * r;
+        }
+        if (u <= 0.f)
+            return 1.f;
+        if (u >= 1.f)
+            return 0.f;
+        return (fm_exp2f(-ENV_ANALOG_K * u) - ENV_ANALOG_END) *
+               (1.f / (1.f - ENV_ANALOG_END));
+    }
+    return stage == ENV_STAGE_ATTACK ? u : 1.f - u;
+}
+INLINE float lookup(const float *tab, float x)
+{
+    int i = (int)x;
+    return tab[i] + (x - i) * (tab[i + 1] - tab[i]);
+}
+INLINE float wave(float t)
+{
+    /* t in [-1.6, 2.6]. Wrap AFTER PM, never in the oscillator state. */
+    t += 2;
+    return lookup(cosine, (t - (int)t) * 1024);
+}
+INLINE float warp(int shape, float t, float d)
+{
+    return t + d * lookup(bend[shape], t * 256);
+}
+static float slow_wave(int w, float t)
+{
+    if (w == 1)
+        return 1 - 4 * fm_fabsf(t - 0.5f);
+    if (w == 2)
+        return 2 * t - 1;
+    if (w == 3)
+        return t < 0.5f ? 1 : -1;
+    return wave(t - 0.25f);
+}
+/* Control source normalisation shared by PM Mod now and Cutoff Mod in the
+   filter lot. E1..E4, VEL and X1..X4 are unipolar [0, 1]. L1..L4 are bipolar
+   [-1, +1]. KEY is the played note centred on MIDI 60, (note - 60) / 48:
+   four octaves (48 semitones) give +/-1, so a 100 % cutoff depth follows
+   exactly one octave per octave around C4. KEY is kept per voice as a
+   semitone offset and never follows bend or operator ratio; it is clipped
+   here to keep modulation bounded.
+   PM Mod multiplies the PM index by a factor with depth in [-1, +1], OFF
+   giving 1 (current PM). Unipolar sources interpolate continuously between
+   depth -1 -> 1 - source, depth 0 -> 1 and depth +1 -> source:
+     depth >= 0: 1 - depth * (1 - source)
+     depth <= 0: 1 + depth * source
+   so +100 % VEL fades PM with velocity and -100 % gives more PM at low
+   velocity and less at high velocity. Bipolar sources keep the signed,
+   bounded law 1 - |depth| + depth * source -> source at +100 %, -source
+   at -100 %, always in [-1, +1], depth 0 giving 1. */
+INLINE float key_norm(float semitones)
+{
+    return fm_clampf(semitones * (1.f / 48.f), -1.f, 1.f);
+}
+INLINE int control_bipolar(int src)
+{
+    return (src >= L1 && src <= L4) || src == KEY;
+}
+INLINE float pm_mod_factor(int src, float depth, float source)
+{
+    if (src == NONE)
+        return 1.f;
+    if (control_bipolar(src))
+        return 1.f - fm_fabsf(depth) + depth * source;
+    return 1.f + depth * (depth >= 0.f ? source - 1.f : source);
+}
+static float frac_part(float x)
+{
+    return x - fm_floorf(x);
+}
+/* Illustrative source value for the editor graph: never indexes by source
+   number without bounds, unlike the v1 assumption that everything after L1
+   was an LFO. Unipolar sources are shown full scale, KEY at centre. */
+static float preview_source(const Patch *p, int i, int src, float t)
+{
+    if (src >= O1 && src <= O4) {
+        int k = src - O1;
+        int ri = p->v[RATIO][i], rk = p->v[RATIO][k];
+        if (ri < 0 || ri > 18)
+            ri = 0;
+        if (rk < 0 || rk > 18)
+            rk = 0;
+        float u = t * ratios[rk] / ratios[ri];
+        return wave(frac_part(u));
+    }
+    if (src >= E1 && src <= E4)
+        return 1;
+    if (src >= L1 && src <= L4)
+        return slow_wave(p->v[SHAPE][src - L1], frac_part(t));
+    if (src == VEL || (src >= X1 && src <= X4))
+        return 1;
+    return 0;
+}
+static void make_tables(void)
+{
+    filter_tables_init();
+    for (int j = 0; j <= 1024; j++)
+        cosine[j] = fm_cosf(j * (FM_TWO_PI / 1024));
+    for (int j = 0; j <= 256; j++) {
+        float t = j / 256.f;
+        /* Store displacement from the unwarped phase. Both endpoints are zero. */
+        bend[SAW][j] = (t < 0.0625f ? 8 * t : 0.5f + (t - 0.0625f) * (8.f / 15)) - t;
+        bend[SQUARE][j] = 0.5f * (unit(8 * t - 1.5f) + unit(8 * t - 5.5f)) - t;
+        bend[IMPULSE][j] = unit(5 * t - 2) - t;
+        bend[DOUBLE][j] = unit(6 * t - 1) + unit(6 * t - 4) - unit(8 * t - 3.5f) - t;
+        bend[HALF][j] = unit(2 * t) - t;
+    }
+}
+float preview(const Patch *p, int i, float t, int lfo)
+{
+    if (lfo)
+        return slow_wave(p->v[SHAPE][i], frac_part(t));
+    int w = p->v[(int)fm_floorf(t) & 1 ? WAVE_B : WAVE_A][i];
+    if (w == SAME)
+        w = p->v[WAVE_A][i];
+    if (w < SAW || w > HALF)
+        w = SAW;
+    float mod[2] = {0};
+    for (int j = 0; j < 2; j++)
+        mod[j] = preview_source(p, i, p->v[j ? PM_SRC : PD_SRC][i], t);
+    float d = unit((p->v[AMOUNT][i] + p->v[DEPTH][i] * mod[0]) * .01f);
+    float m = fm_clampf(.01f * p->v[INDEX][i], -1.f, 1.f);
+    int msrc = p->v[PM_MOD_SRC][i], mdepth = p->v[PM_MOD][i];
+    if (mdepth < -100)
+        mdepth = -100;
+    else if (mdepth > 100)
+        mdepth = 100;
+    float pm = 1.5f * m * fm_fabsf(m) * mod[1];
+    if (msrc >= E1 && msrc <= X4 && mdepth != 0)
+        pm *= pm_mod_factor(msrc, mdepth * .01f, preview_source(p, i, msrc, t));
+    return wave(warp(w, frac_part(t), d) + pm);
+}
+
+typedef struct {
+    float pitch, mix, base, pd, pm, rate, a, d, s, r;
+    float pm_mod, bend_oct;
+    int pdsrc, pmsrc, pm_modsrc, wa, wb, shape, reset, emode;
+} Settings;
+typedef struct {
+    float mix, base, pd, pm;
+} Gains;
+typedef struct {
+    float phase, inc, env, release, lfo, last, guard;
+    float epos, estart; /* curved envelope stage progress and start level */
+    int stage, parity, shape, emode;
+} Osc;
+typedef struct {
+    Osc op[4];
+    float hz, velocity, last, tail, history[4];
+    float key; /* played note transposed, in semitones from MIDI 60: no bend */
+    Filter filter;
+    uint32_t age;
+    uint16_t tail_ticks;
+    int id, active, held;
+    float level; /* recent estimated output level for Quietest stealing */
+    float pan, panl, panr, pan_dl, pan_dr; /* smooth per-voice balance */
+    float pitch, pitch_from, pitch_target; /* semitones (MIDI note) */
+    float glide_pos, glide_len; /* elapsed and total glide control ticks */
+    int slot, gliding;
+} Voice;
+enum { MONO_MAX = 32 };
+typedef struct {
+    int id, midi, velocity;
+} MonoNote;
+typedef struct {
+    Settings target[4];
+    Gains gain[4];
+    int pdsrc[4], pmsrc[4], pmmodsrc[4];
+    float pmmod[4], freephase[4], speed[4], master, dc, old;
+    float dc_r, old_r; /* right channel DC blocker (left keeps dc/old) */
+    float x[4]; /* smoothed X1..X4 source values, 0..1 */
+    float bend, bend_target;
+    uint8_t ccmap[4], ccraw[120];
+    /* Filter target and current smoothed state. */
+    uint8_t f_on_t, f_model_t;
+    float f_cutoff_t, f_res_t, f_drive_t;
+    int f_tsrc[4];
+    float f_tdepth[4];
+    float f_cutoff, f_res, f_drive;
+    int f_src[4];
+    float f_depth[4];
+    float spread_t;
+    int play_mode, play_mode_t, steal_mode, legato, glide;
+    int mono_voice, mono_count;
+    int poly_turn, phrase_order; /* alternating L/R preference for detached poly phrases */
+    MonoNote mono[MONO_MAX];
+    uint32_t age;
+    Voice v[VOICES];
+} Engine;
+static Engine syn;
+#ifdef PLAT_HOST
+static float host_bus[TICK];   /* test hook: last rendered left bus */
+static float host_bus_r[TICK]; /* test hook: last rendered right bus */
+#endif
+enum { RISE, FALL, HOLD };
+_Static_assert(APP_BLOCK % TICK == 0, "Whole control intervals required");
+_Static_assert(VOICES == 4, "Review worker partition and voice order");
+/* Per-tick stage progress for one control interval, floored at one tick. */
+INLINE float env_step(int ms)
+{
+    if (ms < 1)
+        ms = 1;
+    return (TICK * 1000.f / FS) / (float)ms;
+}
+/* Fixed voice-slot positions: the allocation order {0, 2, 1, 3} puts the
+ * first two notes hard left/right and the next two at symmetric inner
+ * positions. Slots never move during a note, so the image is stable. */
+static const float voice_pan[VOICES] = {-1.f, -1.f / 3.f, 1.f, 1.f / 3.f};
+INLINE void pan_gains(float pan, float *l, float *r)
+{
+    if (pan < -1.f)
+        pan = -1.f;
+    else if (pan > 1.f)
+        pan = 1.f;
+    *l = pan > 0.f ? 1.f - pan : 1.f;
+    *r = pan < 0.f ? 1.f + pan : 1.f;
+}
+
+static void apply_play_mode(void);
+
+void engine_set(const Patch *p)
+{
+    int bend_range = clamp(p->g[BEND_RANGE], 0, 48);
+    int bend_targets = p->g[BEND_TARGETS] & 15;
+    int emode = clamp(p->g[ENV_MODE], ENV_NORMAL, ENV_ANALOG);
+    syn.play_mode_t = p->g[PLAY_MODE] == PLAY_MONO ? PLAY_MONO : PLAY_POLY;
+    syn.steal_mode = p->g[STEAL_MODE] == STEAL_QUIETEST ? STEAL_QUIETEST : STEAL_OLDEST;
+    syn.legato = p->g[LEGATO] != 0;
+    syn.glide = clamp(p->g[GLIDE], 0, 100);
+    syn.spread_t = clamp(p->g[SPREAD], 0, 100) * .01f;
+    for (int i = 0; i < 4; i++) {
+        Settings *s = &syn.target[i];
+        int r = p->v[RATIO][i];
+        if (r < 0 || r > 18)
+            r = 0;
+        s->pitch = .01f * ratios[r] * fm_exp2f(p->v[FINE][i] / 1200.f);
+        s->mix = .01f * p->v[MIX][i];
+        s->base = .01f * p->v[AMOUNT][i];
+        s->pd = .01f * p->v[DEPTH][i];
+        float m = .01f * p->v[INDEX][i];
+        s->pm = 1.5f * m * fm_fabsf(m);
+        int pmsrc = p->v[PM_SRC][i];
+        if (pmsrc < NONE || pmsrc >= SOURCES)
+            pmsrc = NONE;
+        int pdsrc = p->v[PD_SRC][i];
+        if (pdsrc < NONE || pdsrc > L4)
+            pdsrc = NONE;
+        int pm_modsrc = p->v[PM_MOD_SRC][i];
+        if (!control_source(pm_modsrc))
+            pm_modsrc = NONE;
+        int pm_mod = p->v[PM_MOD][i];
+        if (pm_mod < -100)
+            pm_mod = -100;
+        else if (pm_mod > 100)
+            pm_mod = 100;
+        s->pmsrc = pmsrc;
+        s->pdsrc = pdsrc;
+        s->pm_modsrc = pm_modsrc;
+        s->pm_mod = .01f * pm_mod;
+        s->bend_oct = (bend_targets & (1 << i)) ? bend_range * (1.f / 12.f) : 0;
+        s->wa = p->v[WAVE_A][i];
+        if (s->wa < SAW || s->wa > HALF)
+            s->wa = SAW;
+        s->wb = p->v[WAVE_B][i];
+        if (s->wb < SAW || s->wb > SAME)
+            s->wb = SAW;
+        if (s->wb == SAME)
+            s->wb = s->wa;
+        s->emode = emode;
+        /* Normal keeps the exact v1 expression and values. */
+        s->a = env_step(env_time_ms(emode, ENV_STAGE_ATTACK, p->v[ATTACK][i]));
+        s->d = env_step(env_time_ms(emode, ENV_STAGE_DECAY, p->v[DECAY][i]));
+        s->s = .01f * p->v[SUSTAIN][i];
+        s->r = env_step(env_time_ms(emode, ENV_STAGE_RELEASE, p->v[RELEASE][i]));
+        s->rate = rate_centi(p->v[RATE][i]) * (.01f * TICK / FS);
+        s->shape = p->v[SHAPE][i];
+        s->reset = p->v[RESET][i];
+    }
+    int fcut = clamp(p->g[CUTOFF], 0, 100);
+    int fres = clamp(p->g[RESONANCE], 0, 100);
+    int fdrive = clamp(p->g[DRIVE], 0, 100);
+    syn.f_on_t = p->g[FILTER_ON] != 0;
+    syn.f_model_t = p->g[FILTER_MODEL] == FILTER_LADDER ? FILTER_LADDER : FILTER_K35;
+    syn.f_cutoff_t = fcut * .01f;
+    syn.f_res_t = fres * .01f;
+    syn.f_drive_t = fdrive * .01f;
+    for (int i = 0; i < 4; i++) {
+        int src = p->g[CUT1_SRC + i];
+        if (!control_source(src))
+            src = NONE;
+        int depth = clamp(p->g[CUT1_DEPTH + i], -100, 100);
+        syn.f_tsrc[i] = src;
+        syn.f_tdepth[i] = depth * .01f;
+    }
+#if PRISME_BENCH_FILTER
+    /* Isolated benchmark builds only (tools/bench_filters.py). Normal builds
+     * keep the patch's filter state; factory presets leave it off. */
+#ifndef PRISME_BENCH_CUTOFF
+#define PRISME_BENCH_CUTOFF 55
+#endif
+#ifndef PRISME_BENCH_RES
+#define PRISME_BENCH_RES 50
+#endif
+#ifndef PRISME_BENCH_DRIVE
+#define PRISME_BENCH_DRIVE 50
+#endif
+    syn.f_on_t = 1;
+    syn.f_model_t = PRISME_BENCH_FILTER == 2 ? FILTER_LADDER : FILTER_K35;
+    syn.f_cutoff_t = PRISME_BENCH_CUTOFF * .01f;
+    syn.f_res_t = PRISME_BENCH_RES * .01f;
+    syn.f_drive_t = PRISME_BENCH_DRIVE * .01f;
+    /* Every cutoff link is active: two free LFOs, the X1 controller (fed by
+       MIDI CC) and per-voice KEY tracking, all with non-zero signed depths. */
+    static const int bench_fsrc[4] = {L1, L2, X1, KEY};
+    static const float bench_fdepth[4] = {.35f, -.30f, .45f, .60f};
+    for (int i = 0; i < 4; i++) {
+        syn.f_tsrc[i] = bench_fsrc[i];
+        syn.f_tdepth[i] = bench_fdepth[i];
+        /* PM Mod on all four operators, scaled by velocity (varied per note). */
+        syn.target[i].pm_modsrc = VEL;
+        syn.target[i].pm_mod = .75f;
+    }
+#endif
+    apply_play_mode();
+}
+void engine_stop(void)
+{
+    for (int i = 0; i < VOICES; i++)
+        syn.v[i].active = 0;
+    syn.mono_count = 0;
+    syn.mono_voice = 0;
+    syn.poly_turn = 0;
+    syn.phrase_order = 0;
+    syn.play_mode = syn.play_mode_t;
+    syn.old = syn.dc = syn.old_r = syn.dc_r = 0;
+}
+void engine_init(const Patch *p)
+{
+    static const uint8_t cc[4] = BANK_CC_DEFAULT;
+    syn = (Engine){0};
+    make_tables();
+    engine_set(p);
+    syn.play_mode = syn.play_mode_t;
+    for (int i = 0; i < 4; i++) {
+        Settings *s = &syn.target[i];
+        syn.gain[i] = (Gains){s->mix, s->base, s->pd, s->pm};
+        syn.pdsrc[i] = s->pdsrc;
+        syn.pmsrc[i] = s->pmsrc;
+        syn.pmmodsrc[i] = s->pm_modsrc;
+        syn.pmmod[i] = s->pm_modsrc == NONE ? 0.f : s->pm_mod;
+        syn.speed[i] = s->rate;
+        syn.ccmap[i] = cc[i];
+    }
+    syn.f_cutoff = syn.f_cutoff_t;
+    syn.f_res = syn.f_res_t;
+    syn.f_drive = syn.f_drive_t;
+    for (int i = 0; i < 4; i++) {
+        syn.f_src[i] = syn.f_tsrc[i];
+        syn.f_depth[i] = syn.f_tsrc[i] == NONE ? 0.f : syn.f_tdepth[i];
+    }
+}
+/* Bank CC map and controller input are bounded: only 0..119 may be assigned
+   and raw values are clamped to 0..127. Engine smoothing turns them into
+   X1..X4 in 0..1; a remap approaches the new controller from the current
+   value instead of jumping. */
+void engine_cc_map(const uint8_t extcc[4])
+{
+    if (!extcc)
+        return;
+    for (int i = 0; i < 4; i++)
+        syn.ccmap[i] = extcc[i] < 120 ? extcc[i] : 0;
+}
+void engine_cc(int controller, int value)
+{
+    if (controller < 0 || controller >= 120)
+        return;
+    if (value < 0)
+        value = 0;
+    else if (value > 127)
+        value = 127;
+    syn.ccraw[controller] = (uint8_t)value;
+}
+/* 14-bit bend: 8192 is centre, 0 and 16383 give symmetric -1 and +1. */
+void engine_bend(int value)
+{
+    if (value < 0)
+        value = 0;
+    else if (value > 16383)
+        value = 16383;
+    syn.bend_target = value < 8192 ? (value - 8192) * (1.f / 8192.f)
+                                   : (value - 8192) * (1.f / 8191.f);
+}
+void engine_midi(uint32_t pkt)
+{
+    int status = (pkt >> 8) & 255, data = (pkt >> 16) & 127, val = (pkt >> 24) & 127;
+    int cmd = status & 240, id = 32 + (status & 15) * 128 + data;
+    if (cmd == 144 || cmd == 128)
+        engine_note(id, data, cmd == 144 ? val : 0);
+    else if (cmd == 176) {
+        if (data == 120 || data == 123)
+            engine_stop();
+        else
+            engine_cc(data, val);
+    } else if (cmd == 224)
+        engine_bend((val << 7) | data);
+}
+int engine_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < VOICES; i++)
+        n += syn.v[i].active;
+    return n;
+}
+static int note_key(int midi)
+{
+    int key = midi - 60;
+    if (key < -96)
+        key = -96;
+    else if (key > 96)
+        key = 96;
+    return key;
+}
+/* Start releasing one voice. Normal keeps the v1 linear decrement; curved
+ * modes record the current level and start their release progress at zero. */
+static void voice_release(Voice *v)
+{
+    if (!v->held)
+        return;
+    v->held = 0;
+    v->gliding = 0;
+    v->glide_pos = 0.f;
+    v->glide_len = 0.f;
+    v->pitch_from = v->pitch;
+    v->pitch_target = v->pitch;
+    for (int j = 0; j < 4; j++) {
+        Osc *o = &v->op[j];
+        Settings *s = &syn.target[j];
+        o->emode = s->emode;
+        if (s->emode == ENV_NORMAL) {
+            o->release = o->env * s->r;
+        } else {
+            o->estart = o->env;
+            o->epos = 0.f;
+        }
+    }
+}
+/* New note in a voice slot. Glide starts from start_pitch (a tied
+ * transition) toward midi, interpolating semitones linearly per control tick. */
+static void voice_start(Voice *v, int slot, int id, int midi, int velocity,
+                        float start_pitch, int allow_glide)
+{
+    float tail = v->active ? v->last : 0.f;
+    int was_active = v->active;
+    float keep_pan = v->pan;
+    float hz = 440 * fm_exp2f((midi - 69) / 12.f);
+    int gliding = 0;
+    float len = 0.f;
+    if (allow_glide && syn.glide > 0 && start_pitch != (float)midi) {
+        len = (float)glide_ms(syn.glide) * ((float)FS / (1000.f * TICK));
+        if (len < 1.f)
+            len = 1.f;
+        gliding = 1;
+        hz = 440 * fm_exp2f((start_pitch - 69.f) / 12.f);
+    }
+    float pan = was_active ? keep_pan
+                           : (syn.play_mode == PLAY_MONO ? 0.f : voice_pan[slot] * syn.spread_t);
+    float start = gliding ? start_pitch : (float)midi;
+    *v = (Voice){.hz = hz,
+                 .velocity = velocity / 127.f,
+                 .key = (float)note_key(midi),
+                 .age = ++syn.age,
+                 .id = id,
+                 .active = 1,
+                 .held = 1,
+                 .tail = tail,
+                 .level = velocity / 127.f,
+                 .pan = pan,
+                 .pitch = start,
+                 .pitch_from = start,
+                 .pitch_target = (float)midi,
+                 .glide_pos = 0.f,
+                 .glide_len = len,
+                 .slot = slot,
+                 .gliding = gliding};
+    int fmode = syn.f_on_t ? (syn.f_model_t == FILTER_LADDER ? FILTER_LADDER_MODE : FILTER_K35_MODE)
+                           : FILTER_OFF_MODE;
+    filter_start(&v->filter, fmode);
+    for (int i = 0; i < 4; i++) {
+        v->op[i].shape = syn.target[i].wa;
+        v->op[i].emode = syn.target[i].emode;
+    }
+}
+/* Tied pitch change: keeps phase and envelopes, gliding in semitones when
+ * Glide is on, or snaps to the new note's exact v1 frequency. */
+static void voice_pitch(Voice *v, int midi, int tied)
+{
+    v->key = (float)note_key(midi);
+    float target = (float)midi;
+    if (tied && syn.glide > 0 && v->pitch != target) {
+        float len = (float)glide_ms(syn.glide) * ((float)FS / (1000.f * TICK));
+        if (len < 1.f)
+            len = 1.f;
+        v->pitch_from = v->pitch;
+        v->pitch_target = target;
+        v->glide_pos = 0.f;
+        v->glide_len = len;
+        v->gliding = 1;
+    } else {
+        v->pitch = target;
+        v->pitch_from = target;
+        v->pitch_target = target;
+        v->glide_pos = 0.f;
+        v->glide_len = 0.f;
+        v->gliding = 0;
+        v->hz = 440 * fm_exp2f((midi - 69) / 12.f);
+    }
+}
+static void mono_remove_at(int idx)
+{
+    for (int k = idx; k + 1 < syn.mono_count; k++)
+        syn.mono[k] = syn.mono[k + 1];
+    syn.mono_count--;
+}
+static void mono_remove_id(int id)
+{
+    for (int k = 0; k < syn.mono_count; k++)
+        if (syn.mono[k].id == id) {
+            mono_remove_at(k);
+            return;
+        }
+}
+static void mono_push(int id, int midi, int velocity)
+{
+    mono_remove_id(id);
+    if (syn.mono_count >= MONO_MAX) {
+        for (int k = 1; k < MONO_MAX; k++)
+            syn.mono[k - 1] = syn.mono[k];
+        syn.mono_count = MONO_MAX - 1;
+    }
+    syn.mono[syn.mono_count++] = (MonoNote){id, midi, velocity};
+}
+/* Poly -> Mono: keep the newest held voice (last-note priority), build the
+ * held-note order for returns, and release the older held voices smoothly. */
+static void enter_mono(void)
+{
+    static const int order[VOICES] = {0, 2, 1, 3};
+    int held[VOICES], n = 0;
+    for (int k = 0; k < VOICES; k++) {
+        int i = order[k];
+        if (syn.v[i].active && syn.v[i].held)
+            held[n++] = i;
+    }
+    for (int a = 1; a < n; a++) {
+        int cur = held[a], b = a - 1;
+        while (b >= 0 && syn.v[held[b]].age > syn.v[cur].age) {
+            held[b + 1] = held[b];
+            b--;
+        }
+        held[b + 1] = cur;
+    }
+    syn.mono_count = 0;
+    for (int k = 0; k < n; k++) {
+        Voice *v = &syn.v[held[k]];
+        int midi = clamp((int)v->key + 60, 0, 127);
+        int vel = clamp((int)(v->velocity * 127.f + .5f), 1, 127);
+        mono_push(v->id, midi, vel);
+    }
+    if (n) {
+        syn.mono_voice = held[n - 1];
+        for (int k = 0; k + 1 < n; k++)
+            voice_release(&syn.v[held[k]]);
+    }
+}
+static void enter_poly(void)
+{
+    syn.mono_count = 0;
+}
+static void apply_play_mode(void)
+{
+    if (syn.play_mode == syn.play_mode_t)
+        return;
+    if (syn.play_mode_t == PLAY_MONO)
+        enter_mono();
+    else
+        enter_poly();
+    syn.play_mode = syn.play_mode_t;
+}
+static void mono_note(int id, int midi, int velocity)
+{
+    if (!velocity) {
+        int idx = -1;
+        for (int k = 0; k < syn.mono_count; k++)
+            if (syn.mono[k].id == id) {
+                idx = k;
+                break;
+            }
+        if (idx < 0)
+            return;
+        int was_top = idx == syn.mono_count - 1;
+        mono_remove_at(idx);
+        if (!was_top)
+            return;
+        Voice *v = &syn.v[syn.mono_voice];
+        if (syn.mono_count > 0) {
+            MonoNote *n = &syn.mono[syn.mono_count - 1];
+            if (syn.legato && v->active && v->held) {
+                v->id = n->id;
+                voice_pitch(v, n->midi, 1);
+            } else {
+                float start = (v->active && syn.glide > 0) ? v->pitch : (float)n->midi;
+                voice_start(v, syn.mono_voice, n->id, n->midi, n->velocity, start,
+                            v->active && syn.glide > 0);
+            }
+        } else {
+            voice_release(v);
+        }
+        return;
+    }
+    int had = syn.mono_count > 0;
+    mono_push(id, midi, velocity);
+    Voice *v = &syn.v[syn.mono_voice];
+    if (!had)
+        voice_start(v, syn.mono_voice, id, midi, velocity, (float)midi, 0);
+    else if (syn.legato && v->active && v->held) {
+        v->held = 1;
+        v->id = id;
+        voice_pitch(v, midi, 1);
+    } else {
+        float start = (v->active && syn.glide > 0) ? v->pitch : (float)midi;
+        voice_start(v, syn.mono_voice, id, midi, velocity, start,
+                    syn.glide > 0 && v->active);
+    }
+}
+void engine_note(int id, int midi, int velocity)
+{
+    apply_play_mode();
+    if (velocity < 0)
+        velocity = 0;
+    else if (velocity > 127)
+        velocity = 127;
+    if (syn.play_mode == PLAY_MONO) {
+        mono_note(id, midi, velocity);
+        return;
+    }
+    if (!velocity) {
+        for (int i = 0; i < VOICES; i++) {
+            Voice *a = &syn.v[i];
+            if (a->active && a->id == id && a->held)
+                voice_release(a);
+        }
+        return;
+    }
+    /* Repeated note-on for the same key/channel retriggers its voice. */
+    for (int i = 0; i < VOICES; i++) {
+        Voice *a = &syn.v[i];
+        if (a->active && a->id == id && a->held) {
+            voice_start(a, i, id, midi, velocity, (float)midi, 0);
+            return;
+        }
+    }
+    /* A new phrase starts when no note is held. With stereo spread on,
+       detached phrases alternate their L/R preference; neutral spread keeps
+       the v1 slot order exactly. Overlapping notes keep the phrase's order,
+       so pairs always land one on each side. */
+    static const int order_l[VOICES] = {0, 2, 1, 3};
+    static const int order_r[VOICES] = {2, 0, 3, 1};
+    int held_count = 0;
+    for (int i = 0; i < VOICES; i++)
+        held_count += syn.v[i].active && syn.v[i].held;
+    if (held_count == 0) {
+        syn.phrase_order = syn.spread_t != 0.f ? syn.poly_turn : 0;
+        if (syn.spread_t != 0.f)
+            syn.poly_turn ^= 1;
+    }
+    const int *order = syn.phrase_order ? order_r : order_l;
+    /* Free voices first, in pair order for the two-core split; otherwise
+       released voices before held ones, then Oldest or Quietest. */
+    Voice *v = 0;
+    int slot = -1;
+    for (int k = 0; k < VOICES; k++)
+        if (!syn.v[order[k]].active) {
+            slot = order[k];
+            v = &syn.v[slot];
+            break;
+        }
+    if (!v) {
+        int best_prio = 3;
+        for (int i = 0; i < VOICES; i++) {
+            Voice *a = &syn.v[i];
+            int prio = a->held ? 2 : 1;
+            int better = 0;
+            if (!v || prio < best_prio)
+                better = 1;
+            else if (prio == best_prio) {
+                if (syn.steal_mode == STEAL_QUIETEST) {
+                    if (a->level < v->level)
+                        better = 1;
+                    else if (a->level == v->level && a->age < v->age)
+                        better = 1;
+                } else if (a->age < v->age)
+                    better = 1;
+            }
+            if (better) {
+                v = a;
+                slot = i;
+                best_prio = prio;
+            }
+        }
+    }
+    voice_start(v, slot, id, midi, velocity, (float)midi, 0);
+}
+
+/* Control endpoints every 32 samples. Ramp the actual audio values between
+   endpoints. A re-route goes through zero, including when reversed mid-fade. */
+static float approach(float a, float b, float k)
+{
+    float delta = b - a;
+    return fm_fabsf(delta) < .000001f ? b : a + k * delta;
+}
+static float route(int *src, int next, float a, float b)
+{
+    if (*src != next) {
+        if (fm_fabsf(a) > .00001f)
+            return a * .45f;
+        *src = next;
+    }
+    return approach(a, b, .135f);
+}
+typedef struct {
+    Gains g, step;
+    float env, de, lfo, dl, inc, di;
+    float pmmod, dpmmod, x, dx;
+    int pdsrc, pmsrc, pmmodsrc, wa, wb;
+} Lane;
+static Gains endpoint[4];
+static float pmmod_end[4], xend[4], bendf[4];
+static float f_cut_end, f_res_end, f_drive_end, f_cutdepth_end[4];
+
+/* End-of-tick source values for cutoff modulation, using the same source
+ * catalogue and scales as the lane interpolation. KEY is the unclipped
+ * Voice.key/48 semitone offset, so at depth 100 % the cutoff follows one
+ * octave per octave for every MIDI note; only the final summed cutoff is
+ * bounded to 50 Hz..18 kHz. (PM Mod keeps the bounded key_norm law.) */
+static float cut_source_end(int src, Voice *v)
+{
+    if (src >= E1 && src <= E4)
+        return v->op[src - E1].env;
+    if (src >= L1 && src <= L4)
+        return v->op[src - L1].last;
+    if (src >= X1 && src <= X4)
+        return xend[src - X1];
+    if (src == VEL)
+        return v->velocity;
+    if (src == KEY)
+        return v->key * (1.f / 48.f);
+    return 0.f;
+}
+
+static int prepare(Voice *v, Lane *l, const Gains *end)
+{
+    int alive = 0;
+    if (v->gliding) {
+        v->glide_pos += 1.f;
+        if (v->glide_pos >= v->glide_len) {
+            v->pitch = v->pitch_target;
+            v->pitch_from = v->pitch_target;
+            v->gliding = 0;
+            v->glide_pos = 0.f;
+            v->glide_len = 0.f;
+        } else {
+            float u = v->glide_pos / v->glide_len;
+            v->pitch = v->pitch_from + (v->pitch_target - v->pitch_from) * u;
+        }
+        v->hz = 440 * fm_exp2f((v->pitch - 69.f) / 12.f);
+    }
+    float ptarget = syn.play_mode == PLAY_MONO ? 0.f : voice_pan[v->slot] * syn.spread_t;
+    float oldpan = v->pan;
+    float newpan = approach(oldpan, ptarget, .135f);
+    if (ptarget == 0.f && fm_fabsf(newpan) < 1e-5f)
+        newpan = 0.f; /* exact L == R once a centre move has settled */
+    v->pan = newpan;
+    float l0, r0, l1, r1;
+    pan_gains(oldpan, &l0, &r0);
+    pan_gains(newpan, &l1, &r1);
+    v->panl = l0;
+    v->panr = r0;
+    v->pan_dl = (l1 - l0) * (1.f / TICK);
+    v->pan_dr = (r1 - r0) * (1.f / TICK);
+    for (int i = 0; i < 4; i++) {
+        Osc *o = &v->op[i];
+        Settings *s = &syn.target[i];
+        Lane *q = &l[i];
+        q->env = o->env;
+        int em = s->emode;
+        if (o->emode != em) {
+            if (!v->held) {
+                if (em == ENV_NORMAL)
+                    o->release = o->env * s->r;
+                else {
+                    o->estart = o->env;
+                    o->epos = 0.f;
+                }
+            } else if (o->stage != HOLD) {
+                o->estart = o->env;
+                o->epos = 0.f;
+            }
+            o->emode = em;
+        }
+        if (!v->held) {
+            if (o->emode == ENV_NORMAL) {
+                o->env = fm_maxf(0, o->env - o->release);
+            } else {
+                o->epos += s->r;
+                if (o->epos >= 1.f) {
+                    o->epos = 1.f;
+                    o->env = 0.f;
+                } else {
+                    o->env = o->estart * env_curve(o->emode, ENV_STAGE_RELEASE, o->epos);
+                }
+            }
+        } else if (o->emode == ENV_NORMAL) {
+            if (o->stage == RISE) {
+                o->env = unit(o->env + s->a);
+                if (o->env >= 1)
+                    o->stage = FALL;
+            } else if (o->stage == FALL) {
+                o->env = o->env < s->s ? approach(o->env, s->s, .12f)
+                                       : fm_maxf(s->s, o->env - (1 - s->s) * s->d);
+                if (o->env <= s->s)
+                    o->stage = HOLD;
+            } else
+                o->env = approach(o->env, s->s, .12f);
+        } else {
+            if (o->stage == RISE) {
+                o->epos += s->a;
+                if (o->epos >= 1.f) {
+                    o->env = 1.f;
+                    o->epos = 0.f;
+                    o->estart = 1.f;
+                    o->stage = FALL;
+                } else {
+                    o->env = o->estart + (1.f - o->estart) *
+                                             env_curve(o->emode, ENV_STAGE_ATTACK, o->epos);
+                }
+            } else if (o->stage == FALL) {
+                o->epos += s->d;
+                if (o->epos >= 1.f) {
+                    o->env = s->s;
+                    o->epos = 0.f;
+                    o->stage = HOLD;
+                } else {
+                    o->env = s->s + (o->estart - s->s) *
+                                        env_curve(o->emode, ENV_STAGE_DECAY, o->epos);
+                }
+            } else
+                o->env = approach(o->env, s->s, .12f);
+        }
+        q->de = (o->env - q->env) / TICK;
+        alive |= o->env > 0;
+        o->lfo += syn.speed[i];
+        if (o->lfo >= 1)
+            o->lfo -= 1;
+        q->lfo = o->last;
+        o->last = slow_wave(s->shape, s->reset ? o->lfo : syn.freephase[i]);
+        q->dl = (o->last - q->lfo) / TICK;
+
+        float hz = v->hz * s->pitch;
+        if (bendf[i] != 1.f)
+            hz *= bendf[i];
+        float inc = fm_minf(hz / FS, .45f);
+        if (!o->inc)
+            o->inc = inc;
+        q->inc = o->inc;
+        o->inc = approach(o->inc, inc, .18f);
+        q->di = (o->inc - q->inc) / TICK;
+        q->wa = s->wa;
+        q->wb = s->wb;
+        q->pdsrc = syn.pdsrc[i];
+        q->pmsrc = syn.pmsrc[i];
+        q->pmmodsrc = syn.pmmodsrc[i];
+        q->pmmod = syn.pmmod[i];
+        q->dpmmod = (pmmod_end[i] - q->pmmod) / TICK;
+        q->x = syn.x[i];
+        q->dx = (xend[i] - q->x) / TICK;
+        q->g = syn.gain[i];
+        /* Reduce the index above 1.8 kHz, allowing for the faster
+           modulator. This softens aliasing without promising a band limit.
+           The actual played frequencies include per-operator bend. */
+        float f = o->inc;
+        if (q->pmsrc >= O1 && q->pmsrc <= O4 && (end[i].pm != 0 || q->g.pm != 0)) {
+            int k = q->pmsrc - O1;
+            float mf = v->hz * syn.target[k].pitch;
+            if (bendf[k] != 1.f)
+                mf *= bendf[k];
+            f = fm_maxf(f, mf / FS);
+        }
+        float guard = fm_minf(1, (1800.f / FS) / f);
+        if (!o->guard)
+            o->guard = guard;
+        float g = approach(o->guard, guard, .2f);
+        q->g.base *= o->guard;
+        q->g.pd *= o->guard;
+        q->g.pm *= o->guard;
+        q->step = (Gains){(end[i].mix - q->g.mix) / TICK, (end[i].base * g - q->g.base) / TICK,
+                          (end[i].pd * g - q->g.pd) / TICK, (end[i].pm * g - q->g.pm) / TICK};
+        o->guard = g;
+    }
+    int fmode = syn.f_on_t ? (syn.f_model_t == FILTER_LADDER ? FILTER_LADDER_MODE : FILTER_K35_MODE)
+                           : FILTER_OFF_MODE;
+    if (v->filter.drain)
+        fmode = FILTER_OFF_MODE;
+    if (fmode != FILTER_OFF_MODE || v->filter.mode != FILTER_OFF_MODE) {
+        float u = f_cut_end;
+        for (int k = 0; k < 4; k++) {
+            int src = syn.f_src[k];
+            float d = f_cutdepth_end[k];
+            if (d != 0.f && src != NONE)
+                u += d * cut_source_end(src, v) * (4.f * FILTER_INV_SPAN);
+        }
+        if (u < 0.f)
+            u = 0.f;
+        else if (u > 1.f)
+            u = 1.f;
+        filter_tick(&v->filter, fmode, u, f_res_end, syn.f_drive, f_drive_end);
+    }
+    return alive;
+}
+/* Each modulation read uses the previous sample, even for a self-loop.
+   No flash calls or scratch shared between voices inside this kernel. */
+static PLAT_RAM_CODE void kernel(Voice *v, Lane *l, float *bus, float *bus_r)
+{
+    float src[SOURCES], next[4];
+    float pl = v->panl, pr = v->panr, acc = 0.f;
+    src[0] = 0;
+    for (int i = 0; i < 4; i++)
+        src[O1 + i] = v->history[i];
+    src[VEL] = v->velocity;
+    src[KEY] = key_norm(v->key);
+    for (int n = 0; n < TICK; n++) {
+        float sum = 0;
+        for (int i = 0; i < 4; i++) {
+            Lane *q = &l[i];
+            src[E1 + i] = q->env += q->de;
+            src[L1 + i] = q->lfo += q->dl;
+            src[X1 + i] = unit(q->x += q->dx);
+        }
+        for (int i = 0; i < 4; i++) {
+            Osc *o = &v->op[i];
+            Lane *q = &l[i];
+            float phase = o->phase;
+            float d = unit(q->g.base + q->g.pd * src[q->pdsrc]);
+            float pm = q->g.pm * src[q->pmsrc];
+            if (q->pmmodsrc != NONE && q->pmmod != 0)
+                pm *= pm_mod_factor(q->pmmodsrc, q->pmmod, src[q->pmmodsrc]);
+            float x = wave(warp(o->shape, phase, d) + pm) * q->env;
+            next[i] = x;
+            sum += x * q->g.mix;
+            phase += q->inc;
+            if (phase >= 1) {
+                phase -= 1;
+                o->parity ^= 1;
+                o->shape = o->parity ? q->wb : q->wa;
+            }
+            o->phase = phase;
+            q->inc += q->di;
+            q->g.mix += q->step.mix;
+            q->g.base += q->step.base;
+            q->g.pd += q->step.pd;
+            q->g.pm += q->step.pm;
+            q->pmmod += q->dpmmod;
+        }
+        for (int i = 0; i < 4; i++)
+            src[O1 + i] = next[i];
+        float dry = sum * v->velocity;
+        if (v->filter.mode != FILTER_OFF_MODE)
+            dry = filter_sample(&v->filter, dry);
+        v->last = dry + v->tail;
+        v->tail *= .947f;
+        acc += fm_fabsf(v->last);
+        bus[n] += v->last * pl;
+        bus_r[n] += v->last * pr;
+        pl += v->pan_dl;
+        pr += v->pan_dr;
+    }
+    float avg = acc * (1.f / TICK);
+    float lv = v->level + (avg - v->level) * .2f;
+    v->level = lv < 0.f ? 0.f : lv;
+    for (int i = 0; i < 4; i++)
+        v->history[i] = src[O1 + i];
+    if (v->tail < .000001f && v->tail > -.000001f)
+        v->tail = 0;
+}
+
+static void render_range(Voice *voices, int count, float *bus, float *bus_r)
+{
+    for (int j = 0; j < TICK; j++) {
+        bus[j] = 0;
+        bus_r[j] = 0;
+    }
+    for (int i = 0; i < count; i++) {
+        Voice *v = &voices[i];
+        if (!v->active)
+            continue;
+        if (!v->held && v->filter.mode != FILTER_OFF_MODE &&
+            v->tail_ticks >= FILTER_TAIL_MAX_TICKS - FILTER_FADE_TICKS - 1)
+            v->filter.drain = 1;
+        Lane l[4];
+        int alive = prepare(v, l, endpoint);
+        PLAT_FAR(kernel)(v, l, bus, bus_r);
+        if (alive || v->held)
+            v->tail_ticks = 0;
+        else if (!v->tail) {
+            if (v->filter.mode == FILTER_OFF_MODE) {
+                v->active = 0;
+            } else {
+                int ring = fm_fabsf(v->filter.z[0]) > FILTER_TAIL_THRESHOLD ||
+                           fm_fabsf(v->filter.z[1]) > FILTER_TAIL_THRESHOLD ||
+                           fm_fabsf(v->filter.z[2]) > FILTER_TAIL_THRESHOLD ||
+                           fm_fabsf(v->filter.z[3]) > FILTER_TAIL_THRESHOLD;
+                if (!ring || ++v->tail_ticks >= FILTER_TAIL_MAX_TICKS) {
+                    v->filter.z[0] = v->filter.z[1] = v->filter.z[2] = v->filter.z[3] = 0.f;
+                    v->active = 0;
+                }
+            }
+        }
+    }
+}
+#if FM1B_CPU2
+static Voice work[VOICES / 2];
+static float aux[TICK], aux_r[TICK]; /* private stereo buses for the second core */
+static void worker(uint32_t arg)
+{
+    (void)arg;
+    render_range(work, VOICES / 2, aux, aux_r);
+}
+#endif
+void engine_render(int32_t *lr, uint32_t n, uint32_t master)
+{
+    apply_play_mode();
+    /* app_render always passes a multiple of TICK. */
+    for (uint32_t off = 0; off < n; off += TICK) {
+        float bus[TICK], bus_r[TICK];
+        for (int i = 0; i < 4; i++) {
+            Settings *s = &syn.target[i];
+            Gains *g = &syn.gain[i];
+            endpoint[i] = (Gains){approach(g->mix, s->mix, .16f), approach(g->base, s->base, .135f),
+                                  route(&syn.pdsrc[i], s->pdsrc, g->pd, s->pd),
+                                  route(&syn.pmsrc[i], s->pmsrc, g->pm, s->pm)};
+            pmmod_end[i] = route(&syn.pmmodsrc[i], s->pm_modsrc, syn.pmmod[i],
+                                 s->pm_modsrc == NONE ? 0.f : s->pm_mod);
+            syn.speed[i] = approach(syn.speed[i], s->rate, .10f);
+            syn.freephase[i] += syn.speed[i];
+            if (syn.freephase[i] >= 1)
+                syn.freephase[i] -= 1;
+        }
+        syn.bend = approach(syn.bend, syn.bend_target, .135f);
+        for (int k = 0; k < 4; k++) {
+            Settings *s = &syn.target[k];
+            bendf[k] = (syn.bend != 0 && s->bend_oct != 0) ? fm_exp2f(syn.bend * s->bend_oct) : 1.f;
+        }
+        for (int k = 0; k < 4; k++) {
+            float value = syn.ccraw[syn.ccmap[k]] * (1.f / 127.f);
+            xend[k] = approach(syn.x[k], value, .135f);
+            if (xend[k] < 0)
+                xend[k] = 0;
+            else if (xend[k] > 1)
+                xend[k] = 1;
+        }
+        f_cut_end = approach(syn.f_cutoff, syn.f_cutoff_t, .135f);
+        f_res_end = approach(syn.f_res, syn.f_res_t, .135f);
+        f_drive_end = approach(syn.f_drive, syn.f_drive_t, .135f);
+        for (int k = 0; k < 4; k++) {
+            int ts = syn.f_tsrc[k];
+            f_cutdepth_end[k] = route(&syn.f_src[k], ts, syn.f_depth[k],
+                                      ts == NONE ? 0.f : syn.f_tdepth[k]);
+        }
+#if FM1B_CPU2
+        /* Commit the worker's copy only on success. A missed job must not
+           advance a partially rendered voice twice. */
+        int split = plat_cpu2_on() && (syn.v[2].active || syn.v[3].active);
+        if (split) {
+            for (int i = 0; i < VOICES / 2; i++)
+                work[i] = syn.v[2 + i];
+            split = plat_cpu2_run(worker, 0);
+        }
+        if (split) {
+            render_range(syn.v, 2, bus, bus_r);
+            if (plat_cpu2_wait()) {
+                for (int i = 0; i < 2; i++)
+                    work[i] = syn.v[2 + i];
+                worker(0);
+            }
+            for (int i = 0; i < 2; i++)
+                syn.v[2 + i] = work[i];
+            for (int i = 0; i < TICK; i++) {
+                bus[i] += aux[i];
+                bus_r[i] += aux_r[i];
+            }
+        } else
+#endif
+            render_range(syn.v, VOICES, bus, bus_r);
+        for (int i = 0; i < 4; i++) {
+            syn.gain[i] = endpoint[i];
+            syn.pmmod[i] = pmmod_end[i];
+        }
+        syn.f_cutoff = f_cut_end;
+        syn.f_res = f_res_end;
+        syn.f_drive = f_drive_end;
+        for (int k = 0; k < 4; k++) {
+            syn.x[k] = xend[k];
+            syn.f_depth[k] = f_cutdepth_end[k];
+        }
+#ifdef PLAT_HOST
+        for (int j = 0; j < TICK; j++) {
+            host_bus[j] = bus[j];
+            host_bus_r[j] = bus_r[j];
+        }
+#endif
+        for (int j = 0; j < TICK; j++) {
+            syn.master += (master * (1.f / 4096) - syn.master) * .004f;
+            syn.dc = bus[j] - syn.old + .9985f * syn.dc;
+            syn.old = bus[j];
+            float f = syn.dc * syn.master * .275f;
+            /* Continuous soft knee above -6 dB, bounded below Q23 full scale. */
+            float a = fm_fabsf(f);
+            if (a > .5f)
+                f = (f < 0 ? -1 : 1) * (1 - .25f / a);
+            lr[2 * (off + j)] = (int32_t)(f * 8388607.f);
+            syn.dc_r = bus_r[j] - syn.old_r + .9985f * syn.dc_r;
+            syn.old_r = bus_r[j];
+            float fr = syn.dc_r * syn.master * .275f;
+            float ar = fm_fabsf(fr);
+            if (ar > .5f)
+                fr = (fr < 0 ? -1 : 1) * (1 - .25f / ar);
+            lr[2 * (off + j) + 1] = (int32_t)(fr * 8388607.f);
+        }
+        if (fm_fabsf(syn.dc) < 1e-20f)
+            syn.dc = 0;
+        if (fm_fabsf(syn.dc_r) < 1e-20f)
+            syn.dc_r = 0;
+    }
+}
+#ifdef PLAT_HOST
+int engine_probe_x(int i)
+{
+    if (i < 0 || i >= 4)
+        return 0;
+    return (int)(syn.x[i] * 1000.f + .5f);
+}
+int engine_probe_bend(void)
+{
+    float b = syn.bend * 1000.f;
+    return (int)(b + (b < 0 ? -.5f : .5f));
+}
+#endif

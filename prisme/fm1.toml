@@ -1,0 +1,13 @@
+name = "PRISME"
+usb_manufacturer = "PRISME"
+usb_product = "PRISME FM-1"
+toolchain = "open"
+o2 = ["engine.c"]
+web = ["web_probe.c"]
+words = "words.tsv"
+input_hz = 10000
+cpu2 = true
+cpu2_fallback = true
+font_trim = true
+tags = ["synth"]
+description = "Four oscillators with cycle-alternating phase distortion and freely routed phase modulation."

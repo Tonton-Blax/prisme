@@ -1,0 +1,22 @@
+# Local dependencies and toolchains installed by tools/setup.sh
+.upstream/
+.venv/
+setup.log
+
+# Build outputs and generated files
+prisme/build/
+prisme/firmware.json
+prisme/web/words/
+PRISME-sources.zip
+
+# Python and OS caches
+__pycache__/
+*.pyc
+.DS_Store
+
+# Internal working notes and references
+.opencode/
+context.md
+plans/
+moodboard/
+docs/plan.md

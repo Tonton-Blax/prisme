@@ -1,0 +1,65 @@
+diff --git a/include/fastmath.h b/include/fastmath.h
+index 6481d0a..982ed0d 100644
+--- a/include/fastmath.h
++++ b/include/fastmath.h
+@@ -64,7 +64,7 @@ static inline float fm_exp2_nf(int32_t n, float f)
+     p = p * f + 6.931472057e-01f;
+     p = p * f + 1.0f;
+     b.f = p;
+-    b.i += n << 23;
++    b.i += n * (1 << 23);
+     return b.f;
+ }
+ 
+diff --git a/web/emu/index.html b/web/emu/index.html
+index efebaa0..acfb4fc 100644
+--- a/web/emu/index.html
++++ b/web/emu/index.html
+@@ -243,6 +243,9 @@ function syncKeys() {
+   });
+ }
+ 
++// Pointer events may both arrive within one 16 ms panel scan. Keep very
++// short presses visible long enough for the processor to read them.
++const pressedAt = new Map();
+ for (const b of Object.values(buttons)) {
+   b.hit.addEventListener("contextmenu", (e) => e.preventDefault());
+   b.hit.addEventListener("pointerdown", (e) => {
+@@ -250,6 +253,7 @@ for (const b of Object.values(buttons)) {
+     if (e.shiftKey || e.button === 2) { latched ^= 1 << b.bit; syncButtons(); return; }
+     if (latched & (1 << b.bit)) { latched &= ~(1 << b.bit); syncButtons(); return; }
+     b.hit.setPointerCapture(e.pointerId);
++    pressedAt.set("p" + e.pointerId, performance.now());
+     btnHeldBy.set("p" + e.pointerId, b.bit);
+     syncButtons();
+   });
+@@ -262,6 +266,7 @@ keys.forEach((k, i) => {
+     if (e.shiftKey || e.button === 2) { keyLatched ^= 1 << i; syncKeys(); return; }
+     if (keyLatched & (1 << i)) { keyLatched &= ~(1 << i); syncKeys(); return; }
+     k.hit.setPointerCapture(e.pointerId);
++    pressedAt.set("p" + e.pointerId, performance.now());
+     keyHeldBy.set("p" + e.pointerId, i);
+     syncKeys();
+   });
+@@ -288,8 +293,19 @@ keys.forEach((k, i) => {
+ });
+ function pointerUp(e) {
+   const id = "p" + e.pointerId;
+-  if (btnHeldBy.delete(id)) syncButtons();
+-  if (keyHeldBy.delete(id)) syncKeys();
++  if (!pressedAt.has(id)) return;
++  const delay = 45 - (performance.now() - pressedAt.get(id));
++  pressedAt.delete(id);
++  for (const [held,sync] of [[btnHeldBy,syncButtons],[keyHeldBy,syncKeys]]) {
++    if (!held.has(id)) continue;
++    const value = held.get(id);
++    held.delete(id);
++    if (delay > 0) {
++      const token = Symbol();
++      held.set(token,value);
++      setTimeout(() => { held.delete(token); sync(); }, delay);
++    } else sync();
++  }
+ }
+ const device = $("device");
+ device.addEventListener("pointerup", pointerUp);

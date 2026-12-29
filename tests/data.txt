@@ -1,0 +1,161 @@
+# Lot 1: v1 migration, v2 save/reload, bank CC, failure and no automatic writes.
+wait 200
+expect bankver 1347572482
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+expect store_tries 0
+expect store_writes 0
+expect synced 1
+# Power on with a fully modified v1 bank: all four sounds survive, no write.
+flash_load out:v1flash.bin
+reboot
+wait 300
+expect bankver 1347572482
+expect store_tries 0
+expect store_writes 0
+expect synced 1
+expect value -95
+turn PRESET 1
+expect value -24
+turn PRESET 1
+expect value 47
+turn PRESET 1
+expect value -83
+turn PRESET 1
+expect value -95
+# First explicit SAVE of the untouched migrated bank writes v2.
+tap SAVE
+wait 40
+expect store_tries 1
+expect store_writes 1
+expect dirty 0
+reboot
+wait 300
+expect store_tries 1
+expect store_writes 1
+expect value -95
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+# A repeated SAVE without any modification writes nothing.
+tap SAVE
+wait 40
+expect store_tries 1
+expect store_writes 1
+expect dirty 0
+# Failed first SAVE of a migrated bank: retry after reboot still writes v2.
+flash_load out:v1flash.bin
+reboot
+wait 300
+expect store_tries 1
+expect store_writes 1
+expect value -95
+flash_fail 1
+tap SAVE
+wait 40
+expect store_tries 2
+expect store_writes 1
+expect dirty 0
+flash_fail 0
+reboot
+wait 300
+expect store_tries 2
+expect store_writes 1
+expect value -95
+tap SAVE
+wait 40
+expect store_tries 3
+expect store_writes 2
+expect dirty 0
+reboot
+wait 300
+expect store_tries 3
+expect store_writes 2
+expect value -95
+tap SAVE
+wait 40
+expect store_tries 3
+expect store_writes 2
+# v2 saves the four sounds and the four CCs together.
+setcc 2 74
+wait 40
+expect cc2 74
+expect dirty 1
+expect synced 1
+expect snapshot 1
+tap SAVE
+wait 40
+expect store_tries 4
+expect store_writes 3
+expect dirty 0
+reboot
+wait 300
+expect store_tries 4
+expect store_writes 3
+expect cc1 1
+expect cc2 74
+expect cc3 11
+expect cc4 64
+expect value -95
+expect synced 1
+# Lot 2: the boot snapshot applied extcc (X2 = CC74) to the engine.
+midi B0 4A 7F
+wait 80
+expect x2 1000
+midi B0 4A 00
+wait 80
+expect x2 0
+# Failed SAVE of an edited v2 bank leaves the edit and dirty flag in RAM.
+turn K1 1
+expect value -94
+expect dirty 1
+wait 40
+expect synced 1
+expect snapshot 1
+flash_fail 1
+tap SAVE
+wait 40
+expect store_tries 5
+expect store_writes 3
+expect dirty 1
+expect value -94
+flash_fail 0
+tap SAVE
+wait 40
+expect store_tries 6
+expect store_writes 4
+expect dirty 0
+reboot
+wait 300
+expect value -94
+expect store_tries 6
+expect store_writes 4
+# Corrupt v2 data is rejected in RAM, factory sounds load, nothing is written.
+flash_load out:badflash.bin
+reboot
+wait 300
+expect bankver 1347572482
+expect store_tries 6
+expect store_writes 4
+expect value 32
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+expect dirty 0
+# Oversized v2 with a valid custom prefix is rejected whole, without writing.
+flash_load out:longflash.bin
+reboot
+wait 300
+expect bankver 1347572482
+expect store_tries 6
+expect store_writes 4
+expect value 32
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+expect dirty 0

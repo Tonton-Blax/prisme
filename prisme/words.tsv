@@ -1,0 +1,64 @@
+# url: https://localhost/words/
+PRISME	Prisme
+PM	phase modulation
+PD	phase distortion
+FX	effects
+HOME	home
+EDIT	edit
+ENV	envelope
+LFO	L F O
+GLO	global
+DSP	D S P
+SEL	select
+CC	controller
+K1	knob 1
+K2	knob 2
+K3	knob 3
+K4	knob 4
+O1	operator 1
+O2	operator 2
+O3	operator 3
+O4	operator 4
+E1	envelope 1
+E2	envelope 2
+E3	envelope 3
+E4	envelope 4
+L1	L F O 1
+L2	L F O 2
+L3	L F O 3
+L4	L F O 4
+M1	cutoff modulation 1
+M2	cutoff modulation 2
+M3	cutoff modulation 3
+M4	cutoff modulation 4
+X1	external 1
+X2	external 2
+X3	external 3
+X4	external 4
+VEL	velocity
+KEY	key
+GLASS	glass
+FLINT	flint
+MIST	mist
+SINE	sine
+POLY	polyphonic
+MONO	monophonic
+OLDEST	oldest
+QUIETEST	quietest
+LEGATO	legato
+GLIDE	glide
+LADDER	ladder
+K35	K 35
+SNAPPY	snappy
+ANALOG	analog
+NORMAL	normal
+SPREAD	spread
+BEND	bend
+CUTOFF	cutoff
+DRIVE	drive
+BYPASS	bypass
+LOCKED	locked
+OSC1	oscillator 1
+OSC2	oscillator 2
+OSC3	oscillator 3
+OSC4	oscillator 4

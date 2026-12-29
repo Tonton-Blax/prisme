@@ -1,0 +1,545 @@
+# Lot 8B - splash « Signal » : APP_SPLASH avant app_init, une seule animation 650 ms a ~16 i/s,
+# interruption au premier geste / note MIDI sans perte, non-repetition, aucune ecriture banque,
+# captures comparables au prototype 8A (verifiees par tests/check_splash.py).
+
+# --- 1. Demarrage : statique app_splash avant app_init, phases de l'animation, HOME a 650 ms ---
+expect splash_lit.0.239 57600
+expect splash_lit.180.215 > 2000
+splashshot host_boot_static.png
+expect splash 1
+expect splash_starts 1
+expect splash_ms 0
+expect store_tries 0
+expect store_writes 0
+expect dirty 0
+expect page 0
+shot host_phase_000.png
+flash_dump out:splash_flash_before.bin
+wait 62
+expect splash_ms 62
+expect splash 1
+shot host_phase_062.png
+wait 62
+expect splash_ms 124
+expect splash 1
+shot host_phase_124.png
+wait 62
+expect splash_ms 186
+expect splash 1
+shot host_phase_186.png
+wait 62
+expect splash_ms 248
+expect splash 1
+shot host_phase_248.png
+wait 62
+expect splash_ms 310
+expect splash 1
+shot host_phase_310.png
+wait 62
+expect splash_ms 372
+expect splash 1
+shot host_phase_372.png
+wait 62
+expect splash_ms 434
+expect splash 1
+shot host_phase_434.png
+wait 62
+expect splash_ms 496
+expect splash 1
+shot host_phase_496.png
+# Premier pas de tracage apres 520 ms (558 ms) : le signe integral complet doit etre dessine a l'ecran.
+wait 62
+expect splash_ms 558
+expect splash 1
+shot host_phase_558.png
+# Tenue complete sans redessin jusqu'a 650 ms, puis HOME exactement a 650 ms sur l'hote a 1 ms.
+wait 81
+expect splash 1
+expect splash_ms 620
+expect page 0
+wait 11
+expect splash 2
+expect splash_starts 1
+expect page 0
+expect dirty 0
+expect store_tries 0
+expect store_writes 0
+shot host_home_natural.png
+
+# --- 2. Non-repetition apres HOME, rappel preset, reinitialisation d'affichage ---
+tap HOME
+wait 20
+turn PRESET 1
+expect slot 1
+turn PRESET -1
+expect slot 0
+ui_reinit black
+expect splash 2
+expect splash_starts 1
+ui_reinit
+expect splash 2
+expect splash_starts 1
+wait 1500
+expect store_tries 0
+expect store_writes 0
+shot host_home_after_resets.png
+
+# --- 3. Reinit d'affichage pendant l'animation : ni rejeu ni redemarrage du chrono ---
+reboot
+expect splash_ms 0
+expect splash 1
+wait 100
+ui_reinit black
+expect splash 1
+expect splash_starts 1
+expect splash_ms 100
+shot host_reinit_100.png
+wait 540
+expect splash 1
+expect splash_ms 596
+wait 10
+expect splash 2
+expect splash_starts 1
+
+# --- 4. Premier geste / note MIDI interrompt sans perte ni perte d'ecran, equivalent au controle post-splash ---
+# Scenario btn_edit : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap EDIT
+expect splash 2
+expect splash_starts 1
+expect page 1
+expect row 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_edit.png
+reboot
+wait 700
+expect splash 2
+tap EDIT
+expect page 1
+expect row 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_edit.png
+
+# Scenario btn_env : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap ENV
+expect splash 2
+expect splash_starts 1
+expect page 4
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_env.png
+reboot
+wait 700
+expect splash 2
+tap ENV
+expect page 4
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_env.png
+
+# Scenario btn_fx : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap FX
+expect splash 2
+expect splash_starts 1
+expect page 2
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_fx.png
+reboot
+wait 700
+expect splash 2
+tap FX
+expect page 2
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_fx.png
+
+# Scenario btn_glo : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap GLO
+expect splash 2
+expect splash_starts 1
+expect page 6
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_glo.png
+reboot
+wait 700
+expect splash 2
+tap GLO
+expect page 6
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_glo.png
+
+# Scenario btn_home : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap HOME
+expect splash 2
+expect splash_starts 1
+expect page 0
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_home.png
+reboot
+wait 700
+expect splash 2
+tap HOME
+expect page 0
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_home.png
+
+# Scenario btn_sel : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap SEL
+expect splash 2
+expect splash_starts 1
+expect source 1
+expect param 1
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_sel.png
+reboot
+wait 700
+expect splash 2
+tap SEL
+expect source 1
+expect param 1
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_sel.png
+
+# Scenario key_note : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+key 7 down
+wait 20
+expect splash 2
+expect voices 1
+key 7 up
+wait 700
+expect splash 2
+expect splash_starts 1
+expect voices 0
+expect page 0
+wait 10
+expect store_tries 0
+expect store_writes 0
+shot host_int_key_note.png
+reboot
+wait 700
+expect splash 2
+key 7 down
+wait 20
+expect splash 2
+expect voices 1
+key 7 up
+wait 700
+expect voices 0
+expect page 0
+wait 10
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_key_note.png
+
+# Scenario enc_first : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+spin SELECT 1
+expect splash 2
+expect splash_starts 1
+expect row 1
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_enc_first.png
+reboot
+wait 700
+expect splash 2
+spin SELECT 1
+expect row 1
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_enc_first.png
+
+# Scenario enc_turn3 : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+turn SELECT 3 22
+expect splash 2
+expect splash_starts 1
+expect row 3
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_enc_turn3.png
+reboot
+wait 700
+expect splash 2
+turn SELECT 3 22
+expect row 3
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_enc_turn3.png
+
+# Scenario enc_k1_ram : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+spin K1 3
+expect splash 2
+expect splash_starts 1
+expect dirty 1
+expect value > 32
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_enc_k1_ram.png
+reboot
+wait 700
+expect splash 2
+spin K1 3
+expect dirty 1
+expect value > 32
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_enc_k1_ram.png
+
+# Scenario enc_k1_turn : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+turn K1 2 22
+expect splash 2
+expect splash_starts 1
+expect dirty 1
+expect value 38
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_enc_k1_turn.png
+reboot
+wait 700
+expect splash 2
+turn K1 2 22
+expect dirty 1
+expect value 38
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_enc_k1_turn.png
+
+# Scenario enc_preset : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+spin PRESET 1
+expect splash 2
+expect splash_starts 1
+expect slot 1
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_enc_preset.png
+reboot
+wait 700
+expect splash 2
+spin PRESET 1
+expect slot 1
+expect dirty 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_enc_preset.png
+
+# Scenario enc_algo : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+spin ALGO 1
+expect splash 2
+expect splash_starts 1
+expect focus 1
+expect page 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_int_enc_algo.png
+reboot
+wait 700
+expect splash 2
+spin ALGO 1
+expect focus 1
+expect page 0
+wait 20
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_enc_algo.png
+
+# Scenario btn_save_clean : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+tap SAVE
+expect splash 2
+expect splash_starts 1
+expect dirty 0
+wait 40
+expect store_tries 0
+expect store_writes 0
+shot host_int_btn_save_clean.png
+reboot
+wait 700
+expect splash 2
+tap SAVE
+expect dirty 0
+wait 40
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_btn_save_clean.png
+
+# Scenario midi_note : interruption a ~40 ms (sauf corps de scenario) vs controle a >=700 ms
+reboot
+expect splash 1
+wait 40
+expect splash 1
+midi 90 3C 64
+wait 15
+expect splash 2
+expect voices 1
+midi 80 3C 00
+wait 700
+expect splash 2
+expect splash_starts 1
+expect voices 0
+expect page 0
+wait 10
+expect store_tries 0
+expect store_writes 0
+shot host_int_midi_note.png
+reboot
+wait 700
+expect splash 2
+midi 90 3C 64
+wait 15
+expect splash 2
+expect voices 1
+midi 80 3C 00
+wait 700
+expect voices 0
+expect page 0
+wait 10
+expect store_tries 0
+expect store_writes 0
+shot host_ctrl_midi_note.png
+
+# --- 5. CC/bend MIDI seuls ne coupent pas le splash mais sont traites ; banque jamais ecrite ---
+reboot
+wait 20
+expect splash 1
+midi B0 01 40
+wait 20
+expect x1 > 0
+expect splash 1
+midi E0 00 40
+wait 20
+expect bend 0
+expect splash 1
+wait 590
+expect splash 2
+expect splash_starts 1
+expect store_tries 0
+expect store_writes 0
+expect dirty 0
+shot host_home_after_cc.png
+# --- 6. Regression cas cible : note-on recue entre app_init (IRQ actives) et app_ui_init ---
+reboot
+expect store_writes 0
+early_midi_boot
+expect splash 2
+expect splash_starts 0
+expect page 0
+wait 20
+expect splash 2
+expect splash_starts 0
+expect voices 1
+expect page 0
+expect dirty 0
+expect ui_redraw 0
+expect store_tries 0
+expect store_writes 0
+shot host_early_note_playing.png
+# La voix jouee est relachable par le MIDI normal, HOME reste propre, le splash ne se rejoue pas.
+midi 80 3C 00
+wait 800
+expect voices 0
+expect splash 2
+expect splash_starts 0
+expect ui_redraw 0
+shot host_early_note_home.png
+ui_reinit black
+wait 1500
+expect splash_starts 0
+expect splash 2
+shot host_early_note_after_reinit.png
+expect store_tries 0
+expect store_writes 0
+
+flash_dump out:splash_flash_after.bin
+

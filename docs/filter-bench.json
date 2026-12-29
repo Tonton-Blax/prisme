@@ -1,0 +1,318 @@
+{
+  "k35": {
+    "mono": {
+      "emulatedMs": 30000,
+      "wallSeconds": 46.502672584,
+      "realtime": 0.6451242118570618,
+      "audioFrames": 1322880,
+      "steadyRealtime": 0.6380410105019527,
+      "starvedHalves": 0,
+      "voices": 4,
+      "xruns": 0,
+      "maxISR_us": 2337,
+      "dspPeakTicks": 56059,
+      "maxDSP_us": 2335.79,
+      "maxISR_pct": 80.52,
+      "peak": 16830,
+      "cpu2": "mono",
+      "checks": {
+        "slot": 2,
+        "dirty": 1,
+        "screen": 10,
+        "glo_last": 10,
+        "mist_index": 91,
+        "mist_cut2_depth": 0,
+        "x1": 1.0,
+        "bend": 1.0,
+        "f_tsrc": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_tdepth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "f_base": [
+          0.55,
+          0.5,
+          0.5
+        ],
+        "f_src": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_depth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "pmmodsrc": [
+          13,
+          13,
+          13,
+          13
+        ],
+        "pmmod": [
+          0.75,
+          0.75,
+          0.75,
+          0.75
+        ],
+        "spread": 0.8,
+        "play_mode": 0
+      },
+      "sizes": {
+        "flash": 102704,
+        "ram": 40884,
+        "pool": 30984,
+        "ramtext": 5164,
+        "app_slot": 581564
+      },
+      "retained": false,
+      "target_met": false
+    },
+    "dual": {
+      "emulatedMs": 30000,
+      "wallSeconds": 74.469154375,
+      "realtime": 0.4028513584152002,
+      "audioFrames": 1322880,
+      "steadyRealtime": 0.39506803983926253,
+      "starvedHalves": 0,
+      "voices": 4,
+      "xruns": 0,
+      "maxISR_us": 1289,
+      "dspPeakTicks": 30918,
+      "maxDSP_us": 1288.25,
+      "maxISR_pct": 44.41,
+      "peak": 16830,
+      "cpu2": "dual",
+      "checks": {
+        "slot": 2,
+        "dirty": 1,
+        "screen": 10,
+        "glo_last": 10,
+        "mist_index": 75,
+        "mist_cut2_depth": -10,
+        "x1": 1.0,
+        "bend": 1.0,
+        "f_tsrc": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_tdepth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "f_base": [
+          0.55,
+          0.5,
+          0.5
+        ],
+        "f_src": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_depth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "pmmodsrc": [
+          13,
+          13,
+          13,
+          13
+        ],
+        "pmmod": [
+          0.75,
+          0.75,
+          0.75,
+          0.75
+        ],
+        "spread": 0.8,
+        "play_mode": 0
+      },
+      "sizes": {
+        "flash": 104640,
+        "ram": 45180,
+        "pool": 30984,
+        "ramtext": 5416,
+        "app_slot": 581564
+      },
+      "retained": true,
+      "target_met": true
+    }
+  },
+  "ladder": {
+    "mono": {
+      "emulatedMs": 30000,
+      "wallSeconds": 46.193579875,
+      "realtime": 0.649440898089737,
+      "audioFrames": 1322880,
+      "steadyRealtime": 0.6425819937186004,
+      "starvedHalves": 0,
+      "voices": 4,
+      "xruns": 0,
+      "maxISR_us": 2404,
+      "dspPeakTicks": 57688,
+      "maxDSP_us": 2403.67,
+      "maxISR_pct": 82.83,
+      "peak": 8406,
+      "cpu2": "mono",
+      "checks": {
+        "slot": 2,
+        "dirty": 1,
+        "screen": 10,
+        "glo_last": 10,
+        "mist_index": 92,
+        "mist_cut2_depth": 0,
+        "x1": 1.0,
+        "bend": 1.0,
+        "f_tsrc": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_tdepth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "f_base": [
+          0.55,
+          0.5,
+          0.5
+        ],
+        "f_src": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_depth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "pmmodsrc": [
+          13,
+          13,
+          13,
+          13
+        ],
+        "pmmod": [
+          0.75,
+          0.75,
+          0.75,
+          0.75
+        ],
+        "spread": 0.8,
+        "play_mode": 0
+      },
+      "sizes": {
+        "flash": 102708,
+        "ram": 40884,
+        "pool": 30984,
+        "ramtext": 5164,
+        "app_slot": 581564
+      },
+      "retained": false,
+      "target_met": false
+    },
+    "dual": {
+      "emulatedMs": 30000,
+      "wallSeconds": 75.42815625,
+      "realtime": 0.39772946193418324,
+      "audioFrames": 1322880,
+      "steadyRealtime": 0.38996146888391137,
+      "starvedHalves": 0,
+      "voices": 4,
+      "xruns": 0,
+      "maxISR_us": 1324,
+      "dspPeakTicks": 31774,
+      "maxDSP_us": 1323.92,
+      "maxISR_pct": 45.62,
+      "peak": 8682,
+      "cpu2": "dual",
+      "checks": {
+        "slot": 2,
+        "dirty": 1,
+        "screen": 10,
+        "glo_last": 10,
+        "mist_index": 75,
+        "mist_cut2_depth": -10,
+        "x1": 1.0,
+        "bend": 1.0,
+        "f_tsrc": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_tdepth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "f_base": [
+          0.55,
+          0.5,
+          0.5
+        ],
+        "f_src": [
+          9,
+          10,
+          15,
+          14
+        ],
+        "f_depth": [
+          0.35,
+          -0.3,
+          0.45,
+          0.6
+        ],
+        "pmmodsrc": [
+          13,
+          13,
+          13,
+          13
+        ],
+        "pmmod": [
+          0.75,
+          0.75,
+          0.75,
+          0.75
+        ],
+        "spread": 0.8,
+        "play_mode": 0
+      },
+      "sizes": {
+        "flash": 104644,
+        "ram": 45180,
+        "pool": 30984,
+        "ramtext": 5416,
+        "app_slot": 581564
+      },
+      "retained": true,
+      "target_met": true
+    }
+  }
+}
