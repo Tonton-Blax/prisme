@@ -61,3 +61,4 @@ Rewiring a modulation goes two ways. On **HOME**, turn **K1** to set PM Amount; 
 
 - **[Playing guide](docs/guide.md)** — the navigation reference, modulation routing, filters, MIDI and Web MIDI, SAVE and old-bank migration, playing on a computer, and headphone sessions to judge all this by ear.
 - **[Technical notes](docs/architecture.md)** — how the engine and the filters work, the bank format, and the reproducible build and test commands.
+- **[Changelog](CHANGELOG.md)** — version history: PRISME 03 Prototype 1 preview, PRISME 02 and pre-Git PRISME 01.
