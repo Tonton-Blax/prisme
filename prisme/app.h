@@ -8,8 +8,16 @@
 #define APP_TOUCH
 #define APP_HOST_EXPECT
 #define APP_HOST_CMD
-enum { OBJ_BANK, OBJ_PANEL, OBJ_BLE, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
+/* Historical IDs 0, 1, 2 and their flash pairs never move (storage.c st_hdr_t.type and Web
+ * localStorage keys). New 128-preset bank groups take fresh IDs 3..18 (two ping-pong sets of
+ * eight 16-slot groups; docs/budget-v3.md §2). */
+enum { OBJ_BANK, OBJ_PANEL, OBJ_BLE,
+       OBJ_GRP0, OBJ_GRP1, OBJ_GRP2, OBJ_GRP3, OBJ_GRP4, OBJ_GRP5, OBJ_GRP6, OBJ_GRP7,
+       OBJ_GRP8, OBJ_GRP9, OBJ_GRP10, OBJ_GRP11, OBJ_GRP12, OBJ_GRP13, OBJ_GRP14, OBJ_GRP15,
+       OBJ_NOBJ };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, \
+    0x97000u, 0x99000u, 0x9B000u, 0x9D000u, 0x9F000u, 0xA1000u, 0xA3000u, 0xA5000u, \
+    0xA7000u, 0xA9000u, 0xAB000u, 0xAD000u, 0xAF000u, 0xB1000u, 0xB3000u, 0xB5000u}
 void app_splash(void);
 void app_init(void);
 void app_render(int32_t *, uint32_t, uint32_t);

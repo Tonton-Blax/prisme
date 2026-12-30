@@ -3,9 +3,14 @@
 #include "engine.h"
 #include "fastmath.h"
 #include "filter.h"
+#include "fx_chorus.h"
+#include "fx_plate.h"
 
 #ifndef PRISME_BENCH_FILTER
 #define PRISME_BENCH_FILTER 0
+#endif
+#ifndef PRISME_BENCH_CASCADE
+#define PRISME_BENCH_CASCADE 0
 #endif
 
 /* Hundredths of the fundamental. Shape and ratio detents never accelerate. */
@@ -316,6 +321,382 @@ void factory(Patch *p, int slot)
     }
 }
 
+/* ---------------- PRISME 03 lot 11: v3 128-preset model and store protocol ----------------
+ * Pure model/migration/store state machine over BankStoreIO: this file never calls plat_store_*
+ * itself, so unit tests run the exact production protocol against unmodified storage.c on a
+ * simulated NOR flash, and app.c supplies plat_store_* in the firmware, simulator and Web.
+ * Load/decode paths never write flash; SAVE writes inactive groups first and OBJ_BANK last. */
+_Static_assert(OBJ_BANK == 0 && OBJ_PANEL == 1 && OBJ_BLE == 2, "historical store IDs preserved");
+_Static_assert(OBJ_GRP0 == 3 && OBJ_GRP15 == 18 && OBJ_NOBJ == 19, "v3 group object IDs 3..18");
+
+uint32_t bank_v3_group_object(uint32_t set, uint32_t g)
+{
+    return 3u + 8u * (set & 1u) + (g & 7u);
+}
+
+static int bank3_gen_ok(uint32_t g)
+{
+    return g >= 1u && g <= 0xFFFFFFFEu;
+}
+
+static int bank3_extcc_valid(const uint8_t extcc[4])
+{
+    for (int i = 0; i < 4; i++)
+        if (extcc[i] > 119u)
+            return 0;
+    return 1;
+}
+
+static int bank3_mdepth_limit(int r)
+{
+    return r == MSRC_RATIO ? 24 : 100;
+}
+
+static int bank3_name_valid(const char name[8])
+{
+    for (int i = 0; i < 8; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20u || c > 0x7Eu)
+            return 0;
+    }
+    return 1;
+}
+
+static void bank3_set_name(PatchV3 *p, const char *label)
+{
+    int done = (label == 0);
+    for (int i = 0; i < 8; i++) {
+        char c = ' ';
+        if (!done) {
+            char lc = label[i];
+            if (lc == '\0')
+                done = 1; /* never read label past its NUL terminator */
+            else
+                c = lc;
+        }
+        p->name[i] = (c >= 0x20 && c <= 0x7E) ? c : ' ';
+    }
+}
+
+void patch_v3_from_v2(PatchV3 *out, const Patch *in, const char *name8)
+{
+    memcpy(out->v, in->v, sizeof out->v);
+    memcpy(out->g, in->g, sizeof out->g);
+    memset(out->msrc, 0, sizeof out->msrc);
+    memset(out->mdepth, 0, sizeof out->mdepth);
+    static const int8_t fx_def[FX_PARAMS] = {20, 25, 50, 0, 50, 40, 50, 0};
+    memcpy(out->fx, fx_def, sizeof out->fx);
+    bank3_set_name(out, name8);
+}
+
+void patch_v3_defaults(PatchV3 *out)
+{
+    Patch q;
+    patch_defaults(&q);
+    q.v[MIX][0] = 76;
+    for (int i = 0; i < 4; i++)
+        q.v[RATIO][i] = 3; /* ratio table index 3 = 1.00 */
+    q.v[SUSTAIN][0] = 100;
+    patch_v3_from_v2(out, &q, "INIT");
+}
+
+void factory_v3(PatchV3 *out, int slot)
+{
+    static const char *const names[4] = {"GLASS", "FLINT", "MIST", "SINE"};
+    if (slot >= 0 && slot < 4) {
+        Patch f;
+        factory(&f, slot);
+        patch_v3_from_v2(out, &f, names[slot]);
+    } else {
+        patch_v3_defaults(out);
+    }
+}
+
+int patch_v3_valid(const PatchV3 *p)
+{
+    if (!p)
+        return 0;
+    Patch v2;
+    memcpy(&v2, p, sizeof v2); /* v and g at exact v2 offsets 0..96 */
+    if (!patch_valid(&v2))
+        return 0;
+    for (int r = 0; r < MSRC_ROWS; r++) {
+        int lim = bank3_mdepth_limit(r);
+        for (int i = 0; i < 4; i++) {
+            int s = p->msrc[r][i];
+            if (!(s == NONE || (s >= E1 && s <= X4)))
+                return 0;
+            if (p->mdepth[r][i] < -lim || p->mdepth[r][i] > lim)
+                return 0;
+        }
+    }
+    for (int k = 0; k < FX_PARAMS; k++)
+        if (p->fx[k] < 0 || p->fx[k] > 100)
+            return 0;
+    return bank3_name_valid(p->name);
+}
+
+static void bank3_group_hdr_fill(GroupObj *g, uint32_t set, uint32_t idx, uint32_t gen)
+{
+    g->h = (GroupHdr){GROUP_MAGIC, (uint16_t)GROUP_FORMAT_VERSION, (uint16_t)idx, set, gen};
+}
+
+static void bank3_group_fill_init(GroupObj *g, uint32_t set, uint32_t idx, uint32_t gen)
+{
+    bank3_group_hdr_fill(g, set, idx, gen);
+    for (int k = 0; k < GROUP_SLOTS; k++)
+        patch_v3_defaults(&g->p[k]);
+}
+
+static void bank3_group_fill_factory(GroupObj *g, uint32_t set, uint32_t idx, uint32_t gen)
+{
+    bank3_group_hdr_fill(g, set, idx, gen);
+    for (int k = 0; k < GROUP_SLOTS; k++)
+        factory_v3(&g->p[k], (int)(idx * GROUP_SLOTS + (uint32_t)k));
+}
+
+static int bank3_group_hdr_valid(const GroupHdr *h, uint32_t expected_group, uint32_t expected_set)
+{
+    return h->magic == GROUP_MAGIC && h->version == GROUP_FORMAT_VERSION &&
+           expected_group < BANK_GROUPS && expected_set < BANK_SETS &&
+           h->group == expected_group && h->set == expected_set && bank3_gen_ok(h->gen);
+}
+
+static int bank3_group_obj_valid(const GroupObj *g, uint32_t expected_group, uint32_t expected_set)
+{
+    if (!bank3_group_hdr_valid(&g->h, expected_group, expected_set))
+        return 0;
+    for (int k = 0; k < GROUP_SLOTS; k++)
+        if (!patch_v3_valid(&g->p[k]))
+            return 0;
+    return 1;
+}
+
+static int bank3_manifest_valid(const ManifestV3 *m)
+{
+    if (m->version != BANK_VERSION_V3 || m->bytes != sizeof(ManifestV3) ||
+        m->active_set >= BANK_SETS || !bank3_gen_ok(m->gen) || !bank3_extcc_valid(m->extcc))
+        return 0;
+    for (int g = 0; g < BANK_GROUPS; g++)
+        if (!bank3_gen_ok(m->group_gen[g]) || m->group_gen[g] >= m->gen)
+            return 0;
+    return 1;
+}
+
+int bank_v3_ram_valid(const BankV3 *b)
+{
+    if (!b || b->active_set >= BANK_SETS || !bank3_extcc_valid(b->extcc))
+        return 0;
+    for (uint32_t g = 0; g < BANK_GROUPS; g++) {
+        const GroupObj *go = &b->group[g];
+        if (go->h.magic != GROUP_MAGIC || go->h.version != GROUP_FORMAT_VERSION ||
+            go->h.group != g || go->h.set != b->active_set ||
+            go->h.gen != b->group_gen[g] || !bank3_gen_ok(go->h.gen))
+            return 0;
+        for (int k = 0; k < GROUP_SLOTS; k++)
+            if (!patch_v3_valid(&go->p[k]))
+                return 0;
+    }
+    return 1;
+}
+
+static uint32_t bank3_alloc_tag(BankV3 *b)
+{
+    if (b->gen_alloc < 1u || b->gen_alloc >= 0xFFFFFFFEu) {
+        b->gen_alloc = BANK_GROUPS + 1u;
+        for (uint32_t g = 0; g < BANK_GROUPS; g++) {
+            b->group_gen[g] = g + 1u;
+            b->group[g].h.gen = g + 1u;
+        }
+        for (int s = 0; s < BANK_SETS; s++)
+            for (uint32_t g = 0; g < BANK_GROUPS; g++)
+                b->flash_gen[s][g] = 0;
+    }
+    return b->gen_alloc++;
+}
+
+void bank_v3_touch_group(BankV3 *b, uint32_t g)
+{
+    if (b && g < BANK_GROUPS) {
+        uint32_t t = bank3_alloc_tag(b);
+        b->group_gen[g] = t;
+        b->group[g].h.gen = t;
+        b->group_dirty |= 1u << g;
+        b->dirty = 1;
+    }
+}
+
+void bank_v3_touch_cc(BankV3 *b)
+{
+    if (b)
+        b->dirty = 1; /* extcc travels in ManifestV3; no group rewrite needed */
+}
+
+static void bank3_restore_ram_headers(BankV3 *b)
+{
+    for (uint32_t k = 0; k < BANK_GROUPS; k++) {
+        b->group[k].h.set = b->active_set;
+        b->group[k].h.gen = b->group_gen[k];
+    }
+}
+
+int bank_v3_load_io(BankV3 *b, const BankStoreIO *io)
+{
+    if (!b || !io || !io->load || !io->size)
+        return -1;
+    memset(b, 0, sizeof *b);
+    const uint8_t defcc[4] = BANK_CC_DEFAULT;
+
+    int sz = io->size(OBJ_BANK);
+    if (sz == (int)sizeof(ManifestV3)) {
+        ManifestV3 m;
+        memset(&m, 0, sizeof m);
+        if (io->load(OBJ_BANK, &m, sizeof m) == (int)sizeof m && bank3_manifest_valid(&m)) {
+            b->active_set = (uint8_t)m.active_set;
+            b->manifest_gen = m.gen;
+            b->gen_alloc = m.gen;
+            memcpy(b->extcc, m.extcc, 4);
+            memcpy(b->group_gen, m.group_gen, sizeof m.group_gen);
+            for (uint32_t g = 0; g < BANK_GROUPS; g++) {
+                uint32_t obj = bank_v3_group_object(m.active_set, g);
+                GroupObj tmp; /* main-loop boot stack only, never IRQ */
+                int ok = io->size(obj) == (int)sizeof(GroupObj) &&
+                         io->load(obj, &tmp, sizeof tmp) == (int)sizeof tmp &&
+                         bank3_group_obj_valid(&tmp, g, m.active_set) && tmp.h.gen == m.group_gen[g];
+                if (ok) {
+                    b->group[g] = tmp;
+                    b->flash_gen[m.active_set][g] = tmp.h.gen;
+                } else {
+                    uint32_t fresh = bank3_alloc_tag(b);
+                    bank3_group_fill_init(&b->group[g], m.active_set, g, fresh);
+                    b->group_gen[g] = fresh;
+                    b->degraded = 1;
+                    b->dirty = 1;
+                    b->group_dirty |= 1u << g;
+                }
+            }
+            for (uint32_t g = 0; g < BANK_GROUPS; g++)
+                b->flash_gen[1u - m.active_set][g] = 0;
+            return 3;
+        }
+    } else if (sz == (int)sizeof(Bank) || sz == (int)sizeof(BankV1)) {
+        uint8_t raw[sizeof(Bank)];
+        Bank v2;
+        memset(&v2, 0, sizeof v2);
+        if (io->load(OBJ_BANK, raw, sizeof raw) == sz) {
+            int kind = bank_decode(&v2, raw, (uint32_t)sz);
+            if (kind == 1 || kind == 2) {
+                static const char *const names[4] = {"GLASS", "FLINT", "MIST", "SINE"};
+                for (uint32_t g = 0; g < BANK_GROUPS; g++) {
+                    bank3_group_fill_init(&b->group[g], 0, g, g + 1u);
+                    for (int k = 0; k < GROUP_SLOTS; k++) {
+                        uint32_t slot = g * GROUP_SLOTS + (uint32_t)k;
+                        if (slot < 4u)
+                            patch_v3_from_v2(&b->group[g].p[k], &v2.slot[slot], names[slot]);
+                        else
+                            patch_v3_defaults(&b->group[g].p[k]);
+                    }
+                }
+                memcpy(b->extcc, v2.extcc, 4);
+                if (!bank3_extcc_valid(b->extcc))
+                    memcpy(b->extcc, defcc, 4);
+                b->active_set = 0;
+                b->manifest_gen = 0;
+                b->gen_alloc = BANK_GROUPS + 1u;
+                for (uint32_t g = 0; g < BANK_GROUPS; g++)
+                    b->group_gen[g] = g + 1u;
+                b->migrated = 1;
+                b->dirty = 0;
+                b->group_dirty = 0xFFu;
+                return kind;
+            }
+        }
+    }
+
+    /* Empty, unreadable, wrong-size or domain-invalid: defaults in RAM, zero flash writes. */
+    for (uint32_t g = 0; g < BANK_GROUPS; g++)
+        bank3_group_fill_factory(&b->group[g], 0, g, g + 1u);
+    memcpy(b->extcc, defcc, 4);
+    b->active_set = 0;
+    b->manifest_gen = 0;
+    b->gen_alloc = BANK_GROUPS + 1u;
+    for (uint32_t g = 0; g < BANK_GROUPS; g++)
+        b->group_gen[g] = g + 1u;
+    b->group_dirty = 0xFFu;
+    return 0;
+}
+
+int bank_v3_save_io(BankV3 *b, const BankStoreIO *io)
+{
+    if (!b || !io || !io->save)
+        return -3;
+    if (!b->dirty && !b->migrated)
+        return 0;
+    if (!bank_v3_ram_valid(b) || !bank3_extcc_valid(b->extcc))
+        return -3;
+
+    uint32_t target = 1u - b->active_set;
+    int need_reseed = (b->gen_alloc < 1u || b->gen_alloc >= 0xFFFFFFFEu);
+    for (uint32_t g = 0; !need_reseed && g < BANK_GROUPS; g++)
+        if (!bank3_gen_ok(b->group_gen[g]) || b->group_gen[g] >= b->gen_alloc)
+            need_reseed = 1;
+    if (need_reseed) {
+        b->gen_alloc = BANK_GROUPS + 1u;
+        for (uint32_t k = 0; k < BANK_GROUPS; k++) {
+            b->group_gen[k] = k + 1u;
+            b->group[k].h.gen = k + 1u;
+            b->group_dirty |= 1u << k;
+        }
+        for (int st = 0; st < BANK_SETS; st++)
+            for (uint32_t k = 0; k < BANK_GROUPS; k++)
+                b->flash_gen[st][k] = 0;
+    }
+    uint32_t manifest_watermark = b->gen_alloc;
+
+    for (uint32_t g = 0; g < BANK_GROUPS; g++) {
+        int dirty_g = ((b->group_dirty & (1u << g)) != 0) || b->migrated ||
+                      b->flash_gen[target][g] == 0 || b->flash_gen[target][g] != b->group_gen[g];
+        if (!dirty_g)
+            continue;
+        b->group[g].h = (GroupHdr){GROUP_MAGIC, (uint16_t)GROUP_FORMAT_VERSION, (uint16_t)g, target, b->group_gen[g]};
+        uint32_t obj = bank_v3_group_object(target, g);
+        if (io->save(obj, &b->group[g], sizeof(GroupObj)) != 0) {
+            bank3_restore_ram_headers(b);
+            return -1;
+        }
+        b->flash_gen[target][g] = b->group_gen[g];
+    }
+
+    ManifestV3 m;
+    memset(&m, 0, sizeof m);
+    m.version = BANK_VERSION_V3;
+    m.bytes = sizeof(ManifestV3);
+    m.active_set = target;
+    m.gen = manifest_watermark;
+    memcpy(m.extcc, b->extcc, 4);
+    memcpy(m.group_gen, b->group_gen, sizeof m.group_gen);
+    if (!bank3_manifest_valid(&m)) {
+        bank3_restore_ram_headers(b);
+        return -3;
+    }
+    if (io->save(OBJ_BANK, &m, sizeof m) != 0) {
+        bank3_restore_ram_headers(b);
+        return -2;
+    }
+
+    b->active_set = (uint8_t)target;
+    b->manifest_gen = manifest_watermark;
+    for (uint32_t k = 0; k < BANK_GROUPS; k++) {
+        b->group[k].h.set = target;
+        b->group[k].h.gen = b->group_gen[k];
+    }
+    b->group_dirty = 0;
+    b->dirty = 0;
+    b->migrated = 0;
+    b->degraded = 0;
+    return 1;
+}
+
 int duration_ms(int x)
 {
     return 2 + (int)(fm_exp2f(0.13f * x) - 0.5f);
@@ -554,6 +935,12 @@ typedef struct {
     float pitch, pitch_from, pitch_target; /* semitones (MIDI note) */
     float glide_pos, glide_len; /* elapsed and total glide control ticks */
     int slot, gliding;
+    /* Lot 12 v3 per-voice modulation route smoothing state (Ratio, Fine, Level per
+     * operator). Lives in Voice so CPU1's work copies advance routes privately
+     * and never race with CPU0. rsrc NONE + rcur 0 means exact v2 neutral. */
+    int rsrc[3][4];
+    float rcur[3][4];
+    float mout[4]; /* per-voice mix gain at tick end when Level route active */
 } Voice;
 enum { MONO_MAX = 32 };
 typedef struct {
@@ -583,11 +970,37 @@ typedef struct {
     MonoNote mono[MONO_MAX];
     uint32_t age;
     Voice v[VOICES];
+    /* Lot 12 v3 route targets (source id, signed raw depth in ST / ct / %). Appended
+     * after v[] so every pre-existing Engine offset read by benches is unchanged. */
+    int rt_tsrc[MSRC_ROWS][4];
+    int rt_tdepth[MSRC_ROWS][4];
 } Engine;
 static Engine syn;
+/* Lots 13.1/13.2: one CPU0 stereo Chorus A then Plate C after the voice sum.
+ * Complete states, delay lines and chunked Plate scratch stay out of .bss. */
+static FxChorusDouble chorus PLAT_POOL;
+static FxReverbPlateHalf plate PLAT_POOL;
+_Static_assert(FS == 44100 && TICK == PLATE_CHUNK,
+               "FX use the fixed 44.1 kHz device clock and 32-frame chunks");
+_Static_assert(offsetof(Engine, pmmodsrc) == 416 && offsetof(Engine, pmmod) == 432 &&
+               offsetof(Engine, x) == 500 && offsetof(Engine, bend) == 516 &&
+               offsetof(Engine, f_tsrc) == 664 && offsetof(Engine, f_tdepth) == 680 &&
+               offsetof(Engine, f_cutoff) == 696 && offsetof(Engine, f_src) == 708 &&
+               offsetof(Engine, f_depth) == 724 && offsetof(Engine, spread_t) == 740 &&
+               offsetof(Engine, play_mode) == 744 && offsetof(Engine, f_model_t) == 649 &&
+               offsetof(Engine, rt_tsrc) == 3264 && offsetof(Engine, rt_tdepth) == 3312,
+               "benchmark Engine offsets unchanged");
+_Static_assert(MSRC_ROWS == 3 && offsetof(PatchV3, msrc) == 97 && offsetof(PatchV3, mdepth) == 109 &&
+               offsetof(PatchV3, fx) == 121, "PatchV3 format v3 unchanged");
 #ifdef PLAT_HOST
-static float host_bus[TICK];   /* test hook: last rendered left bus */
-static float host_bus_r[TICK]; /* test hook: last rendered right bus */
+static float host_bus[TICK];   /* test hook: dry post-pan bus, before Chorus A */
+static float host_bus_r[TICK];
+static float host_fx[TICK];    /* test hook: post-Chorus bus, before Plate */
+static float host_fx_r[TICK];
+static float host_plate[TICK]; /* test hook: post-Plate, before DC/master/protection */
+static float host_plate_r[TICK];
+static float host_pre[TICK];   /* test hook: after DC/master, before soft knee */
+static float host_pre_r[TICK];
 #endif
 enum { RISE, FALL, HOLD };
 _Static_assert(APP_BLOCK % TICK == 0, "Whole control intervals required");
@@ -612,6 +1025,84 @@ INLINE void pan_gains(float pan, float *l, float *r)
     *l = pan > 0.f ? 1.f - pan : 1.f;
     *r = pan < 0.f ? 1.f + pan : 1.f;
 }
+
+/* Legacy v2 has no FX fields: retain its exact neutral render. Initialisation
+ * clears both delay histories; a live patch change only moves smoothed targets. */
+static void chorus_legacy(int init)
+{
+    if (init)
+        fx_chorus_double_init(&chorus, .20f, .25f, .50f, 0.f);
+    else
+        fx_chorus_double_set(&chorus, .20f, .25f, .50f, 0.f);
+}
+
+static void chorus_v3(const PatchV3 *p, int init)
+{
+    /* Division gives the same correctly-rounded normalised values as the 13A
+     * listening settings (30/100 -> .30f, 85/100 -> .85f), unlike x*.01f. */
+    float rate = p->fx[FX_CH_RATE] / 100.f;
+    float depth = p->fx[FX_CH_DEPTH] / 100.f;
+    float width = p->fx[FX_CH_WIDTH] / 100.f;
+    float mix = p->fx[FX_CH_MIX] / 100.f;
+    if (init)
+        fx_chorus_double_init(&chorus, rate, depth, width, mix);
+    else
+        fx_chorus_double_set(&chorus, rate, depth, width, mix);
+}
+
+static void plate_legacy(int init)
+{
+    if (init)
+        fx_reverb_plate_half_init(&plate, .50f, .40f, .50f, 0.f);
+    else
+        fx_reverb_plate_half_set(&plate, .50f, .40f, .50f, 0.f);
+}
+
+static void plate_v3(const PatchV3 *p, int init)
+{
+    float size = p->fx[FX_PL_SIZE] / 100.f;
+    float decay = p->fx[FX_PL_DECAY] / 100.f;
+    float tone = p->fx[FX_PL_TONE] / 100.f;
+    float mix = p->fx[FX_PL_MIX] / 100.f;
+    if (init)
+        fx_reverb_plate_half_init(&plate, size, decay, tone, mix);
+    else
+        fx_reverb_plate_half_set(&plate, size, decay, tone, mix);
+}
+
+#if PRISME_BENCH_CASCADE
+/* Isolated strict-stress builds only: avoid Gray-code UI acceleration while
+ * proving the real route and cascade DSP paths. Normal firmware never sees this. */
+static void bench_cascade(int init)
+{
+    static const int src[MSRC_ROWS] = {L1, L2, L4};
+    static const int depth[MSRC_ROWS] = {12, -25, 25};
+    for (int r = 0; r < MSRC_ROWS; r++)
+        for (int i = 0; i < 4; i++) {
+            syn.rt_tsrc[r][i] = i == r ? src[r] : NONE;
+            syn.rt_tdepth[r][i] = i == r ? depth[r] : 0;
+        }
+    if (init) {
+        /* chorus_v3/plate_v3 just cleared the histories. Set the standard
+         * listening targets directly instead of clearing them a second time. */
+        chorus.tr = .30f; chorus.td = .55f; chorus.tw = .85f; chorus.tm = .35f;
+        chorus.rate = chorus.tr; chorus.depth = chorus.td;
+        chorus.width = chorus.tw; chorus.mix = chorus.tm;
+        plate.mix = plate.tmix = .30f;
+        plate.core.tsize = plate.core.size = .55f;
+        plate.core.tdecay = plate.core.decay = .65f;
+        plate.core.ttone = plate.core.tone = .65f;
+        float g = 0.30f + 0.655f * plate.core.decay;
+        plate.core.a_tone = plate22_tone_coeff(plate.core.tone);
+        plate.core.wet_norm = fx_sqrtf(1.f - g * g);
+        plate.core.lfo1 = 0.f;
+        plate.core.lfo2 = .37f;
+    } else {
+        fx_chorus_double_set(&chorus, .30f, .55f, .85f, .35f);
+        fx_reverb_plate_half_set(&plate, .55f, .65f, .65f, .30f);
+    }
+}
+#endif
 
 static void apply_play_mode(void);
 
@@ -689,6 +1180,12 @@ void engine_set(const Patch *p)
         syn.f_tsrc[i] = src;
         syn.f_tdepth[i] = depth * .01f;
     }
+    /* Legacy v2 entry point has no v3 routes: neutral OFF targets. */
+    for (int r = 0; r < MSRC_ROWS; r++)
+        for (int i = 0; i < 4; i++) {
+            syn.rt_tsrc[r][i] = NONE;
+            syn.rt_tdepth[r][i] = 0;
+        }
 #if PRISME_BENCH_FILTER
     /* Isolated benchmark builds only (tools/bench_filters.py). Normal builds
      * keep the patch's filter state; factory presets leave it off. */
@@ -718,6 +1215,8 @@ void engine_set(const Patch *p)
         syn.target[i].pm_mod = .75f;
     }
 #endif
+    chorus_legacy(0);
+    plate_legacy(0);
     apply_play_mode();
 }
 void engine_stop(void)
@@ -730,13 +1229,22 @@ void engine_stop(void)
     syn.phrase_order = 0;
     syn.play_mode = syn.play_mode_t;
     syn.old = syn.dc = syn.old_r = syn.dc_r = 0;
+    /* Lot 13.3: panic includes FX tails. Clear both histories but preserve the
+     * current preset's targets, so new notes never retrieve the old sound. */
+    fx_chorus_double_init(&chorus, chorus.tr, chorus.td, chorus.tw, chorus.tm);
+    fx_reverb_plate_half_init(&plate, plate.core.tsize, plate.core.tdecay,
+                              plate.core.ttone, plate.tmix);
 }
-void engine_init(const Patch *p)
+static void engine_init_common(const Patch *p, int clear_fx)
 {
     static const uint8_t cc[4] = BANK_CC_DEFAULT;
     syn = (Engine){0};
     make_tables();
     engine_set(p);
+    if (clear_fx) {
+        chorus_legacy(1);
+        plate_legacy(1);
+    }
     syn.play_mode = syn.play_mode_t;
     for (int i = 0; i < 4; i++) {
         Settings *s = &syn.target[i];
@@ -756,6 +1264,54 @@ void engine_init(const Patch *p)
         syn.f_depth[i] = syn.f_tsrc[i] == NONE ? 0.f : syn.f_tdepth[i];
     }
 }
+void engine_init(const Patch *p)
+{
+    engine_init_common(p, 1);
+}
+/* v3 snapshot wrappers: the v2 prefix uses engine_set/init, Ratio/Fine/Level routes
+ * come from msrc/mdepth, Chorus A from fx[0..3] and Plate C from fx[4..7].
+ * A 97-byte local Patch keeps strict aliasing clean and avoids copying the 17.8 KB
+ * bank in the audio interrupt. */
+static void set_v3_routes(const PatchV3 *p)
+{
+    for (int r = 0; r < MSRC_ROWS; r++) {
+        int lim = r == MSRC_RATIO ? 24 : 100;
+        for (int i = 0; i < 4; i++) {
+            int s = p->msrc[r][i];
+            syn.rt_tsrc[r][i] = control_source(s) ? s : NONE;
+            syn.rt_tdepth[r][i] = clamp(p->mdepth[r][i], -lim, lim);
+        }
+    }
+}
+
+void engine_set_v3(const PatchV3 *p)
+{
+    Patch q;
+    memcpy(&q, p, sizeof q);
+    engine_set(&q);
+    set_v3_routes(p);
+    chorus_v3(p, 0);
+    plate_v3(p, 0);
+#if PRISME_BENCH_CASCADE
+    bench_cascade(0);
+#endif
+}
+
+void engine_init_v3(const PatchV3 *p)
+{
+    Patch q;
+    memcpy(&q, p, sizeof q);
+    /* The v3-specific initializers below clear FX once. Calling the legacy
+     * initializer here as well used to clear both histories twice at boot. */
+    engine_init_common(&q, 0);
+    set_v3_routes(p);
+    chorus_v3(p, 1);
+    plate_v3(p, 1);
+#if PRISME_BENCH_CASCADE
+    bench_cascade(1);
+#endif
+}
+
 /* Bank CC map and controller input are bounded: only 0..119 may be assigned
    and raw values are clamped to 0..127. Engine smoothing turns them into
    X1..X4 in 0..1; a remap approaches the new controller from the current
@@ -885,6 +1441,7 @@ static void voice_start(Voice *v, int slot, int id, int midi, int velocity,
     for (int i = 0; i < 4; i++) {
         v->op[i].shape = syn.target[i].wa;
         v->op[i].emode = syn.target[i].emode;
+        v->mout[i] = syn.gain[i].mix;
     }
 }
 /* Tied pitch change: keeps phase and envelopes, gliding in semitones when
@@ -1153,6 +1710,23 @@ static float cut_source_end(int src, Voice *v)
     return 0.f;
 }
 
+/* Lot 12 v3 route source value: unipolar E1..4, VEL, X1..4 in [0,1], bipolar L1..4 in
+ * [-1,+1], KEY centred on C4 in [-1,+1] (bounded so routes stay inside domain). */
+static float route_src_val(int src, Voice *v)
+{
+    if (src >= E1 && src <= E4)
+        return v->op[src - E1].env;
+    if (src >= L1 && src <= L4)
+        return v->op[src - L1].last;
+    if (src >= X1 && src <= X4)
+        return xend[src - X1];
+    if (src == VEL)
+        return v->velocity;
+    if (src == KEY)
+        return key_norm(v->key);
+    return 0.f;
+}
+
 static int prepare(Voice *v, Lane *l, const Gains *end)
 {
     int alive = 0;
@@ -1183,6 +1757,29 @@ static int prepare(Voice *v, Lane *l, const Gains *end)
     v->panr = r0;
     v->pan_dl = (l1 - l0) * (1.f / TICK);
     v->pan_dr = (r1 - r0) * (1.f / TICK);
+
+    /* v3 Ratio/Fine/Level routes (32-sample tick). Source values are per voice (own
+     * envelopes, LFOs, velocity, note key, smoothed CC X1..X4). Contributions go
+     * through the existing route() crossfade-to-zero and approach() smoothing.
+     * OFF (NONE) targets zero while keeping stored mdepth untouched. */
+    float rpf[4], lvl_off[4];
+    int lvl_on[4];
+    for (int j = 0; j < 4; j++) {
+        for (int r = 0; r < MSRC_ROWS; r++) {
+            int ts = syn.rt_tsrc[r][j];
+            float target = 0.f;
+            if (ts != NONE) {
+                float sv = route_src_val(ts, v);
+                target = r == MSRC_LEVEL ? syn.rt_tdepth[r][j] * .01f * sv
+                                        : (float)syn.rt_tdepth[r][j] * sv;
+            }
+            v->rcur[r][j] = route(&v->rsrc[r][j], ts, v->rcur[r][j], target);
+        }
+        float sems = v->rcur[MSRC_RATIO][j] + v->rcur[MSRC_FINE][j] * .01f;
+        rpf[j] = sems == 0.f ? 1.f : fm_exp2f(sems * (1.f / 12.f));
+        lvl_off[j] = v->rcur[MSRC_LEVEL][j];
+        lvl_on[j] = !(v->rsrc[MSRC_LEVEL][j] == NONE && lvl_off[j] == 0.f);
+    }
     for (int i = 0; i < 4; i++) {
         Osc *o = &v->op[i];
         Settings *s = &syn.target[i];
@@ -1262,6 +1859,8 @@ static int prepare(Voice *v, Lane *l, const Gains *end)
         q->dl = (o->last - q->lfo) / TICK;
 
         float hz = v->hz * s->pitch;
+        if (rpf[i] != 1.f)
+            hz *= rpf[i];
         if (bendf[i] != 1.f)
             hz *= bendf[i];
         float inc = fm_minf(hz / FS, .45f);
@@ -1298,7 +1897,18 @@ static int prepare(Voice *v, Lane *l, const Gains *end)
         q->g.base *= o->guard;
         q->g.pd *= o->guard;
         q->g.pm *= o->guard;
-        q->step = (Gains){(end[i].mix - q->g.mix) / TICK, (end[i].base * g - q->g.base) / TICK,
+        /* Level route scales only output mix gain (bounded 0..1), never PM index
+         * excursion (base/pd/pm gains below keep their exact v2 expressions). */
+        float mix_end = end[i].mix;
+        if (lvl_on[i]) {
+            float mt = end[i].mix + lvl_off[i];
+            if (mt < 0.f) mt = 0.f;
+            else if (mt > 1.f) mt = 1.f;
+            mix_end = mt;
+            q->g.mix = v->mout[i];
+        }
+        v->mout[i] = mix_end;
+        q->step = (Gains){(mix_end - q->g.mix) / TICK, (end[i].base * g - q->g.base) / TICK,
                           (end[i].pd * g - q->g.pd) / TICK, (end[i].pm * g - q->g.pm) / TICK};
         o->guard = g;
     }
@@ -1513,11 +2123,32 @@ void engine_render(int32_t *lr, uint32_t n, uint32_t master)
             host_bus_r[j] = bus_r[j];
         }
 #endif
+        /* Once per tick on CPU0, after both voice buses are summed and panned,
+         * before DC blockers, MASTER and the output soft knee. No allocation. */
+        PLAT_FAR(fx_chorus_double_process)(&chorus, bus, bus_r, TICK);
+#ifdef PLAT_HOST
+        for (int j = 0; j < TICK; j++) {
+            host_fx[j] = bus[j];
+            host_fx_r[j] = bus_r[j];
+        }
+#endif
+        /* Plate C follows Chorus A on the same CPU0 stereo bus. Its wet-only
+         * 22.05 kHz conversion never filters the dry path. */
+        PLAT_FAR(fx_reverb_plate_half_process)(&plate, bus, bus_r, TICK);
+#ifdef PLAT_HOST
+        for (int j = 0; j < TICK; j++) {
+            host_plate[j] = bus[j];
+            host_plate_r[j] = bus_r[j];
+        }
+#endif
         for (int j = 0; j < TICK; j++) {
             syn.master += (master * (1.f / 4096) - syn.master) * .004f;
             syn.dc = bus[j] - syn.old + .9985f * syn.dc;
             syn.old = bus[j];
             float f = syn.dc * syn.master * .275f;
+#ifdef PLAT_HOST
+            host_pre[j] = f;
+#endif
             /* Continuous soft knee above -6 dB, bounded below Q23 full scale. */
             float a = fm_fabsf(f);
             if (a > .5f)
@@ -1526,6 +2157,9 @@ void engine_render(int32_t *lr, uint32_t n, uint32_t master)
             syn.dc_r = bus_r[j] - syn.old_r + .9985f * syn.dc_r;
             syn.old_r = bus_r[j];
             float fr = syn.dc_r * syn.master * .275f;
+#ifdef PLAT_HOST
+            host_pre_r[j] = fr;
+#endif
             float ar = fm_fabsf(fr);
             if (ar > .5f)
                 fr = (fr < 0 ? -1 : 1) * (1 - .25f / ar);
@@ -1538,6 +2172,15 @@ void engine_render(int32_t *lr, uint32_t n, uint32_t master)
     }
 }
 #ifdef PLAT_HOST
+/* Read-only Chorus A clock probes for the Web resampler test (never target). */
+int engine_probe_chorus_phase(void)
+{
+    return (int)(chorus.phase * 1048576.f);
+}
+int engine_probe_chorus_write(void)
+{
+    return chorus.w;
+}
 int engine_probe_x(int i)
 {
     if (i < 0 || i >= 4)

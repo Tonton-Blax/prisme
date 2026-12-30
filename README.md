@@ -4,13 +4,19 @@
 
 # PRISME
 
-**PRISME is a phase-modulation synthesizer for the M-VAVE FM-1:** four voices, four operators per voice — each with its own envelope, its own LFO and its own column under your fingers — and one low-pass filter per voice, after the operators are summed. Hold a chord with one hand while the other bends its colour live.
+> **PRISME 03 Prototype 1 — playable preview, 30 December 2026.**
+> **Try it:** [open locally](PRISME-03-Prototype-1.html) or [download from GitHub](https://github.com/Tonton-Blax/prisme/raw/main/PRISME-03-Prototype-1.html); save the file, open it in Chrome and press **Switch on**. Tested in emulation only — this firmware has not been flashed onto an FM-1.
+> The preview adds 128 presets (001–004 GLASS, FLINT, MIST, SINE and 124 INIT), a Perform page on HOME, SEL step-through for Value → Source → signed Depth, modulation of Ratio, Fine and Level, a Double chorus into a Plate 22 reverb, and explicit SAVE with old banks migrating in RAM first. PLAY remains an audition note; no arpeggiator or sequencer is included (see the [backlog](docs/backlog.md)). Its in-page quick guide covers the gestures. Browser saves use key `prisme-03-prototype-1-store`, separate from PRISME 02's `prisme-emu-store`, so it does not import a PRISME 02 save.
 
-**In development.** Everything described here runs in emulation: the browser instrument below, a host simulator, and the FM-1's emulated pi32v2 firmware. Nothing has been tested on physical hardware yet.
+## PRISME 02
 
-**Play it now.** Save [PRISME.html](PRISME.html), open it in Chrome and press **Switch on** — no server, no account, no cable. Hold **P** for a fixed-velocity audition note; the two letter rows of your keyboard play white keys, the number row plays black keys, and **PRESETS** turns through the four sounds.
+**PRISME 02 is a phase-modulation synthesizer for the M-VAVE FM-1:** four voices, four operators per voice — each with its own envelope, its own LFO and its own column under your fingers — and one low-pass filter per voice, after the operators are summed. Hold a chord with one hand while the other bends its colour live.
 
-## Where the sound comes from
+**In development.** PRISME 02 (commit `1119be6`) was the first PRISME firmware flashed to and rebooted on an FM-1; that establishes boot only, and no musical validation on hardware is attested. Everything reported for this version was measured in emulation: the browser instrument below, a host simulator, and the FM-1's emulated pi32v2 firmware.
+
+**Play PRISME 02.** Save [PRISME.html](PRISME.html) or [download it from GitHub](https://github.com/Tonton-Blax/prisme/raw/main/PRISME.html), open it in Chrome and press **Switch on** — no server, no account, no cable. Hold **P** for a fixed-velocity audition note; the two letter rows of your keyboard play white keys, the number row plays black keys, and **PRESETS** turns through the four sounds.
+
+### Where the sound comes from
 
 At zero Color and zero PD Amount the warp is exactly zero, but a pure sine also requires no phase modulation (PM) on that operator. Phase distortion warps its phase along a chosen curve — a little for a hollow flute, a lot for a reed or a bell — and any operator can modulate another one's phase: the glass and the metal live here.
 
@@ -22,7 +28,7 @@ At zero Color and zero PD Amount the warp is exactly zero, but a pure sine also 
 
 *PD as the FX key opens it, in an edited GLASS session: the Color row sets each operator's warp, here with envelope E2 feeding operator 1's. The Shape A and Shape B rows below choose the two curves that alternate every cycle.*
 
-## One column, one number
+### One column, one number
 
 On the operator, envelope and LFO pages, K1 to K4 keep their column: K2 is operator 2, envelope 2, LFO 2 — and cutoff link M2 on the modulation rows of FILTER. Two families are mixed: the Filter main row gives each column its own job (Cutoff, Res, Drive, On/Off), and the GLO pages put one setting per column. Everywhere, the four cells show the row's four values, the big amber number is the target your knob is heading to, and the turquoise trace draws what the row does.
 
@@ -38,7 +44,7 @@ Rewiring a modulation goes two ways. On **HOME**, turn **K1** to set PM Amount; 
 
 **SELECT** steps through the rows and wraps at both ends; on GLO it steps from page to page instead — Play, Sound, Bend, MIDI, then the read-only DSP page. **ALGORITHM** slides the focus, and its curve, to another column without touching the sound. **HOME** returns to PM Amount from anywhere.
 
-## Four sounds, four ways in
+### Four sounds, four ways in
 
 **PRESETS** turns through the four sounds, and each one keeps its own working edits while you visit the others. Nothing is written to the bank until you press **SAVE**, so wandering is free.
 
@@ -57,8 +63,9 @@ Rewiring a modulation goes two ways. On **HOME**, turn **K1** to set PM Amount; 
 
 - **SINE** — a single operator, filter off, nothing else. The neutral starting point for sounds of your own, and a tuning reference: played A4 is 440 Hz.
 
-## Going further
+### Going further
 
-- **[Playing guide](docs/guide.md)** — the navigation reference, modulation routing, filters, MIDI and Web MIDI, SAVE and old-bank migration, playing on a computer, and headphone sessions to judge all this by ear.
-- **[Technical notes](docs/architecture.md)** — how the engine and the filters work, the bank format, and the reproducible build and test commands.
+- **[PRISME 02 playing guide](docs/guide.md)** — the navigation reference, modulation routing, filters, MIDI and Web MIDI, SAVE and old-bank migration, playing on a computer, and headphone sessions to judge all this by ear.
+- **[PRISME 02 technical notes](docs/architecture.md)** — how the engine and filters work, the bank format, and the reproducible build and test commands.
+- **[PRISME 03 bank and storage notes](docs/bank-v3.md)** — the 128-preset v3 format, explicit SAVE and migration.
 - **[Changelog](CHANGELOG.md)** — version history: PRISME 03 Prototype 1 preview, PRISME 02 and pre-Git PRISME 01.

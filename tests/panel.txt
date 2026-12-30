@@ -1,14 +1,21 @@
 wait 700
 expect page 0
-expect param 0
-expect value 32
+expect row 0
+expect param 102
+expect value 86
+expect dim_sel 0
 shot jeu.png
 key 7 down
 wait 80
 expect voices 1
 turn K1 2
-expect value 34
+expect value 88
 expect dirty 1
+# SEL+K source borrow tested on HOME PM Amount row (row 1).
+turn SELECT 1
+expect row 1
+expect param 0
+expect value 32
 press SEL
 turn K1 1
 expect param 1
@@ -17,10 +24,18 @@ shot source.png
 release SEL
 wait 40
 expect param 0
-expect value 34
+expect value 32
+# PM Amount 4-state SEL cycle: PM Source -> Index Control -> Control Depth -> PM Amount.
 tap SEL
 wait 40
 expect param 1
+expect value 3
+tap SEL
+wait 40
+expect param 17
+tap SEL
+wait 40
+expect param 18
 tap SEL
 wait 40
 expect param 0
@@ -37,26 +52,41 @@ turn ALGO 1
 expect focus 3
 shot lfo.png
 tap FX
-turn SELECT 1
+expect page 3
+expect row 0
 turn K1 10
-shot pd.png
+shot filter.png
+tap FX
+expect page 11
+turn K1 4
+shot chorus.png
 tap EDIT
+expect page 1
+expect row 0
 turn SELECT 1
+expect row 1
 shot osc.png
 tap HOME
+expect page 0
+expect row 0
 turn PRESET 2
 turn SELECT 1
+expect row 1
 shot brume.png
 turn PRESET -2
 tap HOME
-expect value 34
+expect row 0
+expect param 102
+expect value 98
 tap SAVE
 wait 40
 expect dirty 0
-expect store_writes 1
+expect store_writes 9
+# v3 first SAVE commits 8 group objects + OBJ_BANK manifest = 9 store objects on host
 reboot
 wait 600
-expect value 34
+expect row 0
+expect value 98
 midi 90 45 64
 wait 40
 expect voices 1
@@ -65,23 +95,29 @@ midi 80 45 00
 wait 700
 expect voices 0
 # Direction reversal and a fast turn, then exact discrete clicks.
+# On HOME Perform row 0, K1 edits Cutoff (86+2 = 88 before SAVE/reload).
 turn K1 3 22
 wait 60
-expect value 45
+expect value 100
 turn K1 -1
-expect value 44
+expect value 99
 tap EDIT
+expect page 1
+spin SELECT 1
+wait 20
+expect row 1
 turn K1 3 25
 wait 40
-expect value 6
-# Each page remembers its parameter. HOME always returns to PM.
+expect value 11
+# Each page remembers its parameter. HOME always returns to Perform.
 tap ENV
 turn SELECT 3
 tap LFO
 tap ENV
 expect param 13
 tap HOME
-expect param 0
+expect row 0
+expect param 102
 # Octave changes must not strand notes.
 key 7 down
 wait 50
@@ -95,7 +131,7 @@ wait 80
 expect x1 1000
 setcc 1 74
 wait 4
-expect x1 > 0
+expect x1 >0
 wait 80
 expect x1 0
 midi B0 4A 7F

@@ -1,6 +1,6 @@
 """Pack fm1-base's generated emulator for file://, without a local server."""
 from pathlib import Path
-import base64, json
+import base64, json, os, re
 
 base=Path('.upstream/fm1-base')
 emu=Path('prisme/build/emu')
@@ -11,6 +11,21 @@ def replace(a,b):
     page=page.replace(a,b)
 def data(path,mime):
     return 'data:'+mime+';base64,'+base64.b64encode(path.read_bytes()).decode()
+
+# Production defaults are unchanged. A prerelease must explicitly choose both a
+# distinct key and a distinct output, so packaging cannot overwrite PRISME.html
+# or make the new page write the production store.
+store_key = os.environ.get('PRISME_STORE_KEY')
+output = Path(os.environ.get('PRISME_OUTPUT', 'PRISME.html'))
+if store_key:
+    if not os.environ.get('PRISME_OUTPUT'):
+        raise SystemExit('PRISME_OUTPUT is required with PRISME_STORE_KEY')
+    if output.name == 'PRISME.html':
+        raise SystemExit('refusing to overwrite PRISME.html with a distinct store key')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}', store_key):
+        raise SystemExit('invalid PRISME_STORE_KEY')
+    replace('const STORE_KEY = "prisme-emu-store",',
+            'const STORE_KEY = ' + json.dumps(store_key) + ',')
 
 replace('<link rel="stylesheet" href="../fonts/fonts.css">','')
 replace('</style>', '''
@@ -39,12 +54,12 @@ header small {margin-left:auto;color:var(--accent);font-weight:bold;letter-spaci
 .speak summary h2 {font-size:14px}
 #cpu {display:none}
 </style>''')
-replace('<h1>PRISME</h1>', '<h1>PRISME</h1><p>Phase modulation and distortion</p><small>FM-1 &nbsp; / &nbsp; 02</small>')
+replace('<h1>PRISME</h1>', '<h1>PRISME</h1><p>Phase modulation and distortion</p><small>FM-1 &nbsp; / &nbsp; 03 prototype</small>')
 replace('<details class="speak"', '''<section class="help" aria-label="Quick guide">
-<div><h2>Play and save</h2>Hold <kbd>P</kbd> or play the panel keys. <b>PRESETS</b> selects GLASS, FLINT, MIST and SINE. FLINT is a mono Ladder bass with legato and short glide; MIST is a stereo Analog pad; SINE is a neutral A4 = 440 Hz reference. <b>SAVE</b> stores the four sounds and the external CC numbers in this browser. <b>OCT−</b> and <b>OCT+</b> shift the panel keyboard.</div>
-<div><h2>Sculpt</h2>Drag <b>K1–K4</b> vertically; each knob keeps its column. <b>SELECT</b> moves through the rows and pages, <b>ALGORITHM</b> moves the focus without changing the sound, and <b>HOME</b> returns to PM Amount. Turn a knob slowly for one step; faster turns accelerate continuous values, while discrete choices stay one per detent. Signed values stop at zero. On a modulation row, tap <b>SEL</b> to lock source or controller selection with K1–K4; hold <b>SEL</b> while turning for a temporary selection or fine adjustment.</div>
-<div><h2>PM and PD</h2><b>HOME</b>: PM Amount, Color, Level, Ratio. <b>EDIT</b>: Ratio, Fine, Level, PM Source, PM Amount, PM Mod. PM Source accepts OSC1–OSC4 and the control sources; PM Mod scales the index with one controller (for example VEL, KEY or X1). <b>FX</b> opens PD first and toggles between PD and FILTER once inside. PD keeps Color, PD Amount, PD Source, Shape A and Shape B.</div>
-<div><h2>Filter</h2><b>FX · FILTER</b>: the Filter row edits Cutoff, Resonance, Drive and On/Off with K1–K4. SELECT moves to <b>Cutoff Mod</b>, where four signed links are shown together (source and depth per column), then to <b>Mod Source</b>. Choose <b>K35</b> or <b>Ladder</b> in <b>GLO · Sound</b>; bypass is shown explicitly. KEY tracks the played octave (one octave per octave at +100 %).</div>
+<div><h2>Play and save</h2>Hold <kbd>P</kbd> or play the panel keys. <b>PRESETS</b> steps one preset at a time through 128 presets (001–004 GLASS, FLINT, MIST and SINE, 005–128 INIT), and holding <b>SEL</b> while turning <b>PRESETS</b> jumps by 16. FLINT is a mono Ladder bass with legato and short glide; MIST is a stereo Analog pad; SINE is a neutral A4 = 440 Hz reference. <b>SAVE</b> explicitly stores all 128 sounds and the external CC numbers in this browser (migration from older banks stays in memory until SAVE). <b>OCT−</b> and <b>OCT+</b> shift the panel keyboard.</div>
+<div><h2>Sculpt</h2>Drag <b>K1–K4</b> vertically; each knob keeps its column. <b>SELECT</b> moves through the rows (and the GLO pages), <b>ALGORITHM</b> moves the focus without changing the sound, and <b>HOME</b> immediately opens Perform. Turn a knob slowly for one step; faster turns accelerate continuous values, while discrete choices stay one per detent. Signed values stop at zero. On modulation rows, <b>SEL</b> cycles Value → Source → signed Depth. PM is the four-state exception: PM Amount → PM Source → Index Control → Control Depth. Hold <b>SEL</b> while turning from Value to borrow Source temporarily; changing row leaves the sub-page without losing the setting.</div>
+<div><h2>Perform and edit</h2><b>HOME · Perform</b> puts Cutoff, Resonance, Chorus Mix and Plate Mix on K1–K4; <b>SELECT</b> then walks PM Amount, Color and Level, aliasing the same values and routes as EDIT. <b>EDIT</b> alternates OSC / PD and remembers the last section. OSC has Ratio, Fine, Level and PM Amount; PD has Color, Shape A and Shape B. Color also exposes PD Source and PD Amount through SEL.</div>
+<div><h2>Filter and effects</h2><b>FX</b> cycles Filter / Chorus / Plate and remembers the last section (Filter on first access). On Filter, K1–K4 edit Cutoff, Resonance, Drive and On/Off; <b>SEL</b> cycles the base row → four Cutoff Sources → four signed Cutoff Depths → base. Choose <b>K35</b> or <b>Ladder</b> in <b>GLO · Sound</b>; KEY tracks the played octave. <b>Chorus A (Double)</b> has Rate, Depth, Width and Mix and runs once in stereo after the voice sum. <b>Plate C (22.05 kHz)</b> has Size, Decay, Tone and Mix and runs after Chorus; its conversion FIR filters only the wet signal. Both effects have an exact Mix 0 bypass.</div>
 <div><h2>Envelopes, LFO and play</h2><b>ENV</b>: Attack, Decay, Sustain, Release for E1–E4. <b>LFO</b>: Rate, Shape, Start for L1–L4. <b>GLO · Play</b> sets Mode (Poly/Mono), Steal (Oldest/Quietest), Legato and Glide; <b>GLO · Sound</b> sets Filter, Env Mode (Snappy/Normal/Analog), Spread and Bend Range; <b>GLO · Bend</b> enables bend targets per oscillator.</div>
 <div><h2>MIDI and diagnostics</h2><b>GLO · MIDI</b> maps the bank-wide external controllers X1–X4 (defaults CC 1, 2, 11, 64). <b>GLO · DSP</b> is a read-only block, peak, xrun and master view. USB MIDI notes, CC and 14-bit pitch bend work in omni mode; CC120/123 stop notes. <b>Enable MIDI input</b> asks the browser for an optional Web MIDI input only when you press it, without SysEx; refusing it leaves the panel and sound working.</div>
 </section>
@@ -61,6 +76,38 @@ replace('<button id="mute" type="button" aria-pressed="false">Mute</button>', ''
     <span id="midi-status"></span>
     <span id="midi-why" class="sr">Optional external MIDI input. Permission is requested only when you press Enable MIDI input, without SysEx. Refusing leaves the panel and sound working.</span>
   </span>''')
+# App-owned v3 store filter (Lot 11): wrap the page's loadStore call site without touching
+# .upstream or worklet.js, keeping STORE_KEY ("prisme-emu-store"). Stock worklet.js calls
+# web_store(+obj) which returns NULL for out-of-range ids and then writes bytes at WASM
+# address 0; filtering keys and byte lengths before the worklet sees them prevents that.
+v3_filter_js = r"""
+// PRISME v3: load only canonical object IDs 0..18 with 1..3840-byte payloads from STORE_KEY.
+function loadStoreV3Safe() {
+  const out = Object.create(null); // no __proto__ / constructor setters
+  try {
+    const text = localStorage.getItem(STORE_KEY);
+    if (!text) return out;
+    const raw = JSON.parse(text);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    for (const [k, b64] of Object.entries(raw)) {
+      if (!/^(0|[1-9][0-9]*)$/.test(k)) continue;
+      const id = Number(k);
+      if (id >= 19) continue; // OBJ_NOBJ = 19 (0=bank manifest, 1=panel, 2=BLE, 3..18=groups)
+      if (typeof b64 !== "string" || b64.length < 4 || b64.length > 5120) continue;
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) continue;
+      let buf;
+      try { buf = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer; } catch { continue; }
+      if (buf.byteLength < 1 || buf.byteLength > 3840) continue;
+      out[String(id)] = buf;
+    }
+  } catch { /* unreadable or corrupt localStorage: start from RAM defaults, write nothing */ }
+  return out;
+}
+function loadStore() {"""
+replace('function loadStore() {', v3_filter_js)
+replace('node.port.postMessage({ type: "load", wasm, store: loadStore(), master }, [wasm]);',
+        'node.port.postMessage({ type: "load", wasm, store: loadStoreV3Safe(), master }, [wasm]);')
+
 replace('import("./reader/words.js")','import("'+data(emu/'reader/words.js','text/javascript')+'")')
 i=page.index('  for (const url of [`../words/')
 j=page.index('\n}',i)
@@ -214,6 +261,8 @@ async function midiToggle() {
 }
 midiBtn.addEventListener("click", midiToggle);
 midiSel.addEventListener("change", midiRefresh);
+const bank3Waiters = new Map();
+let bank3Seq = 1;
 const prismeAppPart = {
   attach(ctx) {
     midiNode = ctx.node;
@@ -227,11 +276,24 @@ const prismeAppPart = {
         if (at >= 0) { midiWaiters.splice(at, 1); resolve(null); }
       }, 500);
     });
+    // Read-only v3 bank / slot probe for automated tests (standalone HTML only, never firmware).
+    window.prismeBankProbe = (opts = {}) => new Promise((resolve) => {
+      if (!midiNode) return resolve(null);
+      const id = bank3Seq++;
+      bank3Waiters.set(id, resolve);
+      midiNode.port.postMessage({ type: "app", part: "webmidi", action: "bank3", id, slot: opts.slot, objs: opts.objs || [] });
+      setTimeout(() => {
+        if (bank3Waiters.has(id)) { bank3Waiters.delete(id); resolve(null); }
+      }, 1000);
+    });
   },
   message(m) {
     if (m && m.part === "webmidi" && m.probe) {
       const done = midiWaiters.shift();
       if (done) done(m.probe);
+    } else if (m && m.part === "webmidi" && m.bank3) {
+      const done = bank3Waiters.get(m.bank3.id);
+      if (done) { bank3Waiters.delete(m.bank3.id); done(m.bank3); }
     }
   },
 };
@@ -282,12 +344,49 @@ fm1Part({
       if (fm1.ex.app_probe_x) for (let i = 0; i < 4; i++) p.x.push(fm1.ex.app_probe_x(i) | 0);
       if (fm1.ex.app_probe_bend) p.bend = fm1.ex.app_probe_bend() | 0;
       fm1.part("webmidi", { probe: p });
+    } else if (m && m.action === "bank3") {
+      const ex = fm1.ex, mem = ex.memory.buffer, out = { id: m.id };
+      const bp = ex.app_probe_bank3_ptr ? ex.app_probe_bank3_ptr() : 0;
+      if (bp && ex.app_probe_bank3_size() === 17780) {
+        out.loadKind = ex.app_probe_bank3_kind() | 0;
+        out.activeSet = new Uint8Array(mem)[bp + 17772];
+        out.dirty = new Uint8Array(mem)[bp + 17773];
+        out.migrated = new Uint8Array(mem)[bp + 17774];
+        out.degraded = new Uint8Array(mem)[bp + 17775];
+        out.extcc = Array.from(new Uint8Array(mem, bp + 17768, 4));
+        const slotInfo = (slotIdx) => {
+          const si = ((slotIdx % 128) + 128) % 128;
+          const o = bp + (si >> 4) * 2208 + 16 + (si & 15) * 137;
+          let nm = "";
+          for (let i = 0; i < 8; i++) nm += String.fromCharCode(new Uint8Array(mem)[o + 129 + i]);
+          return { name: nm, index0: new Int8Array(mem)[o] };
+        };
+        out.cur = slotInfo(ex.app_probe_slot() | 0);
+        out.req = (m.slot === undefined || m.slot === null) ? null : slotInfo(m.slot | 0);
+        out.s128 = slotInfo(127);
+      }
+      out.slot = ex.app_probe_slot() | 0;
+      out.source = ex.app_probe_source() | 0;
+      out.voices = ex.app_probe_voices ? ex.app_probe_voices() | 0 : -1;
+      out.storeWrites = ex.web_store_writes() >>> 0;
+      out.storeLens = {};
+      for (const o of (Array.isArray(m.objs) ? m.objs : [])) out.storeLens[String(o)] = ex.web_store_len(o | 0);
+      fm1.part("webmidi", { bank3: out });
     } else if (m && m.bytes) {
       prismeFeed(fm1, m.bytes);
     }
   },
 });
 '''
+# wasi-libc lazy getenv() hardening: worklet.js's minimal WASI stub returns 0 for environ_sizes_get
+# without writing count/buffer_size outputs. Make environ_sizes_get write explicit zeroes too.
+wasi_old = """        fd_prestat_get: () => 8,                      // (no folders: WASI's EBADF; 0 would be one, without end)"""
+wasi_new = wasi_old + """
+        environ_sizes_get: (cp, bp) => { const dv = new DataView(this.mem.buffer); dv.setUint32(cp, 0, true); dv.setUint32(bp, 0, true); return 0; },
+        environ_get: () => 0,"""
+assert worklet.count(wasi_old) == 1
+worklet = worklet.replace(wasi_old, wasi_new)
+
 i=page.index('    const [wasm] = await Promise.all')
 j=page.index('    node = new AudioWorkletNode',i)
 page=page[:i]+'''    const wasm = Uint8Array.from(atob("'''+base64.b64encode((emu/'app.wasm').read_bytes()).decode()+'''"),c=>c.charCodeAt(0)).buffer;
@@ -298,4 +397,6 @@ notices.extend(sorted((base/'.toolchain/zig/lib/libc/wasi').glob('LICENSE*')))
 import html
 replace('if (gain) gain.gain.value = on ? 0 : 1;', 'if (gain) gain.gain.value = on ? 0 : 1; $("mute").textContent = on ? "Unmute" : "Mute";')
 replace('</main>', '<details class="speak"><summary>Credits and licences</summary>Emulator adapted from <a href="https://github.com/tidelands/fm1-base/tree/7bc43d485ee4bc3e2735f05beab88d5e897e4940">fm1-base</a> and felucca-bsp. Barlow typeface. Screen reading by fm1-reader.<pre style="white-space:pre-wrap">'+html.escape('\n'.join(p.read_text() for p in notices))+'</pre></details></main>')
-Path('PRISME.html').write_text(page)
+output.parent.mkdir(parents=True, exist_ok=True)
+output.write_text(page)
+print(f'standalone: {output} (store key: {store_key or "prisme-emu-store"})')

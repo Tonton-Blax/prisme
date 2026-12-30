@@ -3,30 +3,62 @@
 #include "fastmath.h"
 #include "prisme_splash.c"
 
-/* Screens. FX has two sections (PD / FILTER), GLO five (play, sound,
- * bend, MIDI, read-only diagnostic), all reachable with SELECT. */
-enum { S_HOME, S_EDIT, S_PD, S_FILTER, S_ENV, S_LFO, S_G_PLAY, S_G_SOUND, S_G_BEND, S_G_MIDI, S_G_DSP, N_SCREENS };
+/* Lot 12 families. HOME opens Perform then SELECT walks PM Amount, Color, Level.
+ * EDIT alternates OSC / PD sections; FX alternates Filter / Chorus / Plate sections.
+ * GLO keeps its five pages. Numeric page IDs: ENV=4, LFO=5, GLO=6..10 preserved;
+ * EDIT OSC=1, EDIT PD=2, Filter=3, Chorus=11, Plate=12. */
+enum {
+    S_HOME = 0, S_EDIT_OSC = 1, S_EDIT_PD = 2, S_FILTER = 3,
+    S_ENV = 4, S_LFO = 5,
+    S_G_PLAY = 6, S_G_SOUND = 7, S_G_BEND = 8, S_G_MIDI = 9, S_G_DSP = 10,
+    S_FX_CHORUS = 11, S_FX_PLATE = 12, N_SCREENS = 13
+};
 static const uint8_t glo_order[5] = {S_G_PLAY, S_G_SOUND, S_G_BEND, S_G_MIDI, S_G_DSP};
+static const uint8_t edit_order[2] = {S_EDIT_OSC, S_EDIT_PD};
+static const uint8_t fx_order[3] = {S_FILTER, S_FX_CHORUS, S_FX_PLATE};
 static const uint8_t glo_sound_g[4] = {FILTER_MODEL, ENV_MODE, SPREAD, BEND_RANGE};
-static const uint8_t home_params[4] = {INDEX, AMOUNT, MIX, RATIO};
-static const uint8_t edit_params[6] = {RATIO, FINE, MIX, PM_SRC, INDEX, PM_MOD};
-static const uint8_t pd_params[5] = {AMOUNT, DEPTH, PD_SRC, WAVE_A, WAVE_B};
 static const uint8_t env_params[4] = {ATTACK, DECAY, SUSTAIN, RELEASE};
 static const uint8_t lfo_params[3] = {RATE, SHAPE, RESET};
-static const char *const patches[] = {"GLASS", "FLINT", "MIST", "SINE"};
 static const char *const sources[] = {"OFF",  "OSC1", "OSC2", "OSC3", "OSC4", "E1", "E2", "E3", "E4", "L1",
                                       "L2",   "L3",   "L4",   "VEL",  "KEY",  "X1", "X2", "X3", "X4"};
 static const char *const bends[] = {"SAW", "SQR", "IMP", "2P", "HALF", "SAME"};
 static const char *const waves[] = {"SIN", "TRI", "SAW", "SQR"};
-static Bank bank;
-static struct {
+static BankV3 bank;
+static int bank_load_kind, bank_save_ok, bank_save_err;
+#ifdef PLAT_HOST
+/* Host-only one-shot partial SAVE failure injection: let `fail_at` io saves succeed, fail the next
+ * one once and disarm (-1 disarms immediately). Never present in target or Web firmware. */
+static int host_save_fail_at = -1;
+static int host_store_save(uint32_t obj, const void *src, uint32_t len)
+{
+    if (host_save_fail_at == 0) {
+        host_save_fail_at = -1;
+        return -7;
+    }
+    if (host_save_fail_at > 0)
+        host_save_fail_at--;
+    return plat_store_save(obj, src, len);
+}
+static const BankStoreIO bank_store_io = {plat_store_load, plat_store_size, plat_store_head, host_store_save};
+#else
+static const BankStoreIO bank_store_io = {plat_store_load, plat_store_size, plat_store_head, plat_store_save};
+#endif
+typedef struct {
     int screen, row[N_SCREENS], focus, octave, slot, dirty, source, sel_used, sel_prev;
-    int fx_last, glo_last, announce;
+    int fx_last, glo_last, announce; /* fx_last: FX section 0 Filter / 1 Chorus / 2 Plate */
     int prev_id[4], direction[4], lastslot[4];
     uint32_t when[4], btn, keys, message_at, refreshed;
     char message[24];
     unsigned redraw, voices, volume, vol_at;
-} pr_ui;
+    int sel_state;             /* latched SEL state of current row: 0 = VALUE/base */
+    int edit_last;             /* last EDIT section 0 OSC / 1 PD (first access OSC) */
+} PrUi;
+static PrUi pr_ui;
+_Static_assert(offsetof(PrUi, screen) == 0 && offsetof(PrUi, slot) == 64 &&
+               offsetof(PrUi, dirty) == 68 && offsetof(PrUi, source) == 72 &&
+               offsetof(PrUi, glo_last) == 88, "pr_ui RAM offsets read by benchmarks");
+_Static_assert(offsetof(PrUi, sel_state) == 216 && offsetof(PrUi, edit_last) == 220,
+               "pr_ui SEL state offsets read by benchmarks");
 
 /* Splash « Signal » (lot 8B) : état distinct de pr_ui (offsets RAM des benchmarks
  * et de pr_bank préservés), jamais touché par le moteur audio ni l'écriture banque. */
@@ -49,18 +81,21 @@ static int splash_step(uint32_t now);
 
 enum { HEADER = 1, TITLE = 2, GRAPH = 4, CAPTION = 8, DIAL = 16, ALL = 255 };
 #define BIT(x) (1u << (x))
-#define CURRENT (bank.slot[pr_ui.slot])
+#define CURRENT (bank.group[(pr_ui.slot & (BANK_SLOTS - 1)) >> 4].p[pr_ui.slot & (GROUP_SLOTS - 1)])
+_Static_assert(BANK_SLOTS == 128 && GROUP_SLOTS == 16 && sizeof(PatchV3) == 137, "128 x 16-slot v3 bank");
 
 /* The main loop is the only publisher. The audio IRQ can preempt it,
    never the reverse. Publish a complete preset and bank CC map together. */
 typedef struct {
-    Patch patch;
+    PatchV3 patch;
     uint8_t extcc[4];
 } Snapshot;
+_Static_assert(sizeof(Snapshot) == 141, "Snapshot holds one PatchV3 and extcc[4]");
+_Static_assert(offsetof(BankV3, group[0].p[2]) == 290 && offsetof(BankV3, extcc) == 17768,
+               "BankV3 offsets used by benchmark RAM probes");
 static Snapshot mailbox[2];
 static volatile uint32_t revision;
 static uint32_t applied;
-static int bank_migrated;
 static void publish(void)
 {
     uint32_t next = revision + 1;
@@ -88,7 +123,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master)
     uint32_t start = plat_ticks24(), rev = revision, held = gates, a = audition;
     if (rev != applied) {
         Snapshot *m = &mailbox[rev & 1];
-        engine_set(&m->patch);
+        engine_set_v3(&m->patch);
         engine_cc_map(m->extcc);
         applied = rev;
     }
@@ -117,20 +152,8 @@ void app_panic(void)
 
 static int load_bank(void)
 {
-    uint8_t raw[sizeof(Bank) > sizeof(BankV1) ? sizeof(Bank) : sizeof(BankV1)];
-    int size = plat_store_size(OBJ_BANK);
-    if (size <= 0 || size > (int)sizeof raw) {
-        bank_defaults(&bank);
-        return 0;
-    }
-    int n = plat_store_load(OBJ_BANK, raw, sizeof raw);
-    if (n != size) {
-        bank_defaults(&bank);
-        return 0;
-    }
-    int kind = bank_decode(&bank, raw, (uint32_t)n);
-    if (!kind)
-        bank_defaults(&bank);
+    int kind = bank_v3_load_io(&bank, &bank_store_io);
+    bank_load_kind = kind < 0 ? 0 : kind;
     return kind;
 }
 static int splash_band_y0;
@@ -170,12 +193,28 @@ void app_splash(void)
 
 void app_init(void)
 {
+#ifdef PLAT_WEB
+    /* wasi-libc initializes environ lazily on the first getenv() (plat_cpu2_run's host_env_n)
+     * via WASI environ_sizes_get/environ_get; the browser worklet's minimal WASI stub returns 0
+     * without writing those output pointers, which makes lazy environ init read stack garbage
+     * and can abort. Bind a static empty environment before any getenv() on Web only. */
+    static char *const prisme_web_empty_env[] = {0};
+    extern char **environ;
+    environ = (char **)prisme_web_empty_env;
+#endif
     pr_ui = (__typeof__(pr_ui)){0};
     pr_ui.glo_last = S_G_PLAY;
+    pr_ui.fx_last = 0;   /* first FX access = Filter */
+    pr_ui.edit_last = 0; /* first EDIT access = OSC */
     revision = applied = gates = prev_gates = audition = prev_audition = peak_ticks = voice_count = 0;
     midi_note_seq = pr_input_seq = 0;
-    bank_migrated = load_bank() == 2;
-    engine_init(&CURRENT);
+    bank_save_ok = bank_save_err = 0;
+#ifdef PLAT_HOST
+    host_save_fail_at = -1;
+#endif
+    load_bank(); /* never writes flash; sets bank.dirty / bank.migrated / bank.degraded */
+    pr_ui.dirty = bank.dirty;
+    engine_init_v3(&CURRENT);
     engine_cc_map(bank.extcc);
 #if FM1B_CPU2
     plat_cpu2_set(1);
@@ -244,7 +283,7 @@ static int wrap_row(int v, int n)
 /* ------------------------------------------------------------- items --- */
 /* One editable/displayed cell: a per-operator v[] parameter, a sound-wide
  * g[] setting, a bend target bit, a bank CC number or a read-only counter. */
-typedef enum { IT_NONE, IT_V, IT_G, IT_BEND, IT_EXTCC, IT_DIAG } ItemKind;
+typedef enum { IT_NONE, IT_V, IT_G, IT_BEND, IT_EXTCC, IT_DIAG, IT_FX, IT_MSRC, IT_MDEPTH } ItemKind;
 typedef struct {
     int kind, idx, col;
 } Item;
@@ -254,94 +293,208 @@ static Item item_g(int g) { return (Item){IT_G, g, 0}; }
 static Item item_bend(int c) { return (Item){IT_BEND, BEND_TARGETS, c}; }
 static Item item_extcc(int c) { return (Item){IT_EXTCC, 0, c}; }
 static Item item_diag(int c) { return (Item){IT_DIAG, 0, c}; }
+static Item item_fx(int f, int c) { return (Item){IT_FX, f, c & 3}; }
+static Item item_msrc(int r, int c) { return (Item){IT_MSRC, r, c & 3}; }
+static Item item_mdepth(int r, int c) { return (Item){IT_MDEPTH, r, c & 3}; }
 static int item_uid(Item it) { return ((it.kind * 32 + it.idx + 1) << 2) | (it.col & 3); }
 
 static int screen_is_mixed(int s) { return s == S_G_PLAY || s == S_G_SOUND; }
 static int screen_is_glo(int s) { return s >= S_G_PLAY && s <= S_G_DSP; }
-static int screen_is_fx(int s) { return s == S_PD || s == S_FILTER; }
+static int screen_is_edit(int s) { return s == S_EDIT_OSC || s == S_EDIT_PD; }
+static int screen_is_fx(int s) { return s == S_FILTER || s == S_FX_CHORUS || s == S_FX_PLATE; }
+static int edit_section_of(int s) { return s == S_EDIT_PD ? 1 : 0; }
+static int fx_section_of(int s) { return s == S_FX_CHORUS ? 1 : s == S_FX_PLATE ? 2 : 0; }
 
 static int row_count(int s)
 {
     switch (s) {
     case S_HOME:
+    case S_EDIT_OSC:
     case S_ENV:
     case S_G_PLAY:
     case S_G_SOUND:
         return 4;
-    case S_EDIT:
-        return 6;
-    case S_PD:
-        return 5;
-    case S_FILTER:
+    case S_EDIT_PD:
     case S_LFO:
         return 3;
     default:
         return 1;
     }
 }
-static int row_param(int s, int row)
-{
-    switch (s) {
-    case S_HOME:
-        return home_params[row];
-    case S_EDIT:
-        return edit_params[row];
-    case S_PD:
-        return pd_params[row];
-    case S_ENV:
-        return env_params[row];
-    case S_LFO:
-        return lfo_params[row];
-    default:
-        return INDEX;
-    }
-}
 static int glo_col_g(int s, int col)
 {
     return s == S_G_PLAY ? PLAY_MODE + col : glo_sound_g[col & 3];
 }
-static int has_shortcut(int s, int row)
+
+/* Number of cyclic SEL states on a row (0 = row has no SEL action). */
+static int row_sel_states(int s, int row)
 {
     if (s == S_HOME)
-        return row == 0 || row == 1;
-    if (s == S_EDIT)
-        return row == 4 || row == 5;
-    if (s == S_PD)
-        return row == 0 || row == 1;
+        return row == 1 ? 4 : row == 0 ? 0 : 3; /* Perform none, PM 4, Color 3, Level 3 */
+    if (s == S_EDIT_OSC)
+        return row == 3 ? 4 : 3;               /* Ratio/Fine/Level 3, PM Amount 4 */
+    if (s == S_EDIT_PD)
+        return row == 0 ? 3 : 0;               /* Color 3, Shape A/B none */
     if (s == S_FILTER)
-        return row == 1;
+        return 3;                              /* Base -> 4 sources -> 4 depths -> Base */
     return 0;
 }
-static int shortcut_active(void)
+/* Rows where holding SEL from VALUE temporarily borrows SOURCE (not Filter base:
+ * Filter base SEL explicitly cycles its three fixed states; SEL+K stays fine there). */
+static int row_borrows_source(int s, int row)
 {
-    int s = pr_ui.screen, row = pr_ui.row[s];
-    return has_shortcut(s, row) && (pr_ui.source || (pr_ui.btn & BIT(B_SEL)));
+    if (s == S_HOME)
+        return row >= 1 && row <= 3;
+    if (s == S_EDIT_OSC)
+        return 1;
+    if (s == S_EDIT_PD)
+        return row == 0;
+    return 0;
 }
-static Item plain_item(int s, int row, int col)
+/* v3 route index 0 Ratio / 1 Fine / 2 Level on rows that expose v3 routes, else -1. */
+static int row_route_kind(int s, int row)
 {
+    if (s == S_EDIT_OSC)
+        return row <= 2 ? row : -1;
+    if (s == S_HOME && row == 3)
+        return MSRC_LEVEL;
+    return -1;
+}
+static int is_pm_row(int s, int row)
+{
+    return (s == S_HOME && row == 1) || (s == S_EDIT_OSC && row == 3);
+}
+static int is_color_row(int s, int row)
+{
+    return (s == S_HOME && row == 2) || (s == S_EDIT_PD && row == 0);
+}
+
+/* Shared alias row item tables: HOME and EDIT call the exact same builders, so HOME
+ * rows and EDIT rows alias values, routes and SEL sub-states without any copy. */
+static Item pm_row_item(int st, int col)
+{
+    if (st == 1)
+        return item_v(PM_SRC, col);
+    if (st == 2)
+        return item_v(PM_MOD_SRC, col); /* Index Control */
+    if (st == 3)
+        return item_v(PM_MOD, col);     /* Control Depth */
+    return item_v(INDEX, col);          /* PM Amount value */
+}
+static Item level_row_item(int st, int col)
+{
+    if (st == 1)
+        return item_msrc(MSRC_LEVEL, col);
+    if (st == 2)
+        return item_mdepth(MSRC_LEVEL, col);
+    return item_v(MIX, col);
+}
+static Item color_row_item(int st, int col)
+{
+    if (st == 1)
+        return item_v(PD_SRC, col);
+    if (st == 2)
+        return item_v(DEPTH, col);      /* PD Amount signed historical depth */
+    return item_v(AMOUNT, col);         /* Color */
+}
+static Item ratio_row_item(int st, int col)
+{
+    if (st == 1)
+        return item_msrc(MSRC_RATIO, col);
+    if (st == 2)
+        return item_mdepth(MSRC_RATIO, col);
+    return item_v(RATIO, col);
+}
+static Item fine_row_item(int st, int col)
+{
+    if (st == 1)
+        return item_msrc(MSRC_FINE, col);
+    if (st == 2)
+        return item_mdepth(MSRC_FINE, col);
+    return item_v(FINE, col);
+}
+
+static int eff_sel_state(void)
+{
+    int s = pr_ui.screen, r = pr_ui.row[s];
+    int st = pr_ui.sel_state;
+    if (st == 0 && (pr_ui.btn & BIT(B_SEL)) && row_borrows_source(s, r))
+        st = 1;
+    int nst = row_sel_states(s, r);
+    return (nst > 0 && st >= 0 && st < nst) ? st : 0;
+}
+static int view_is_mixed(int s, int r, int st)
+{
+    if (screen_is_mixed(s))
+        return 1;
+    if (s == S_HOME && r == 0)
+        return 1;
+    if (s == S_FX_CHORUS || s == S_FX_PLATE)
+        return 1;
+    if (s == S_FILTER && st == 0)
+        return 1;
+    return 0;
+}
+
+static Item row_item(int s, int row, int st, int col)
+{
+    col &= 3;
+    if (s == S_HOME) {
+        if (row == 0) {
+            if (col == 0) { Item it = item_g(CUTOFF); it.col = col; return it; }
+            if (col == 1) { Item it = item_g(RESONANCE); it.col = col; return it; }
+            if (col == 2) return item_fx(FX_CH_MIX, col);
+            return item_fx(FX_PL_MIX, col);
+        }
+        if (row == 1)
+            return pm_row_item(st, col);
+        if (row == 2)
+            return color_row_item(st, col);
+        return level_row_item(st, col);
+    }
+    if (s == S_EDIT_OSC) {
+        if (row == 0)
+            return ratio_row_item(st, col);
+        if (row == 1)
+            return fine_row_item(st, col);
+        if (row == 2)
+            return level_row_item(st, col);
+        return pm_row_item(st, col);
+    }
+    if (s == S_EDIT_PD) {
+        if (row == 0)
+            return color_row_item(st, col);
+        return item_v(row == 1 ? WAVE_A : WAVE_B, col);
+    }
+    if (s == S_FILTER) {
+        if (st == 1) {
+            Item it = item_g(CUT1_SRC + col);
+            it.col = col;
+            return it;
+        }
+        if (st == 2) {
+            Item it = item_g(CUT1_DEPTH + col);
+            it.col = col;
+            return it;
+        }
+        static const uint8_t fg[4] = {CUTOFF, RESONANCE, DRIVE, FILTER_ON};
+        Item it = item_g(fg[col]);
+        it.col = col;
+        return it;
+    }
+    if (s == S_FX_CHORUS)
+        return item_fx(FX_CH_RATE + col, col);
+    if (s == S_FX_PLATE)
+        return item_fx(FX_PL_SIZE + col, col);
     if (screen_is_mixed(s)) {
         Item it = item_g(glo_col_g(s, col));
         it.col = col;
         return it;
     }
-    if (s == S_HOME || s == S_EDIT || s == S_PD || s == S_ENV || s == S_LFO)
-        return item_v(row_param(s, row), col);
-    if (s == S_FILTER) {
-        if (row == 0) {
-            static const uint8_t fg[4] = {CUTOFF, RESONANCE, DRIVE, FILTER_ON};
-            Item it = item_g(fg[col & 3]);
-            it.col = col;
-            return it;
-        }
-        if (row == 1) {
-            Item it = item_g(CUT1_DEPTH + col);
-            it.col = col;
-            return it;
-        }
-        Item it = item_g(CUT1_SRC + col);
-        it.col = col;
-        return it;
-    }
+    if (s == S_ENV)
+        return item_v(env_params[row], col);
+    if (s == S_LFO)
+        return item_v(lfo_params[row], col);
     if (s == S_G_BEND)
         return item_bend(col);
     if (s == S_G_MIDI)
@@ -350,32 +503,7 @@ static Item plain_item(int s, int row, int col)
         return item_diag(col);
     return item_none();
 }
-static Item shortcut_item(int s, int row, int col)
-{
-    if (s == S_HOME && row == 0)
-        return item_v(PM_SRC, col);
-    if (s == S_HOME && row == 1)
-        return item_v(PD_SRC, col);
-    if (s == S_EDIT && row == 4)
-        return item_v(PM_SRC, col);
-    if (s == S_EDIT && row == 5)
-        return item_v(PM_MOD_SRC, col);
-    if (s == S_PD && (row == 0 || row == 1))
-        return item_v(PD_SRC, col);
-    if (s == S_FILTER && row == 1) {
-        Item it = item_g(CUT1_SRC + col);
-        it.col = col;
-        return it;
-    }
-    return item_none();
-}
-static Item cell_item(int col)
-{
-    int s = pr_ui.screen, row = pr_ui.row[s];
-    if (shortcut_active())
-        return shortcut_item(s, row, col);
-    return plain_item(s, row, col);
-}
+static Item cell_item(int col) { return row_item(pr_ui.screen, pr_ui.row[pr_ui.screen], eff_sel_state(), col); }
 static Item selected_item(void) { return cell_item(pr_ui.focus); }
 
 static int diag_value(int col)
@@ -395,15 +523,21 @@ static int item_raw(Item it)
 {
     switch (it.kind) {
     case IT_V:
-        return CURRENT.v[it.idx][it.col];
+        return CURRENT.v[it.idx][it.col & 3];
     case IT_G:
         return CURRENT.g[it.idx];
     case IT_BEND:
-        return (CURRENT.g[BEND_TARGETS] >> it.col) & 1;
+        return (CURRENT.g[BEND_TARGETS] >> (it.col & 3)) & 1;
     case IT_EXTCC:
-        return bank.extcc[it.col];
+        return bank.extcc[it.col & 3];
     case IT_DIAG:
         return diag_value(it.col);
+    case IT_FX:
+        return CURRENT.fx[it.idx];
+    case IT_MSRC:
+        return CURRENT.msrc[it.idx][it.col & 3];
+    case IT_MDEPTH:
+        return CURRENT.mdepth[it.idx][it.col & 3];
     default:
         return 0;
     }
@@ -422,6 +556,16 @@ static void item_range(Item it, int *lo, int *hi)
     } else if (it.kind == IT_EXTCC) {
         *lo = 0;
         *hi = 119;
+    } else if (it.kind == IT_MSRC) {
+        *lo = NONE;
+        *hi = X4;
+    } else if (it.kind == IT_MDEPTH) {
+        int lim = it.idx == MSRC_RATIO ? 24 : 100;
+        *lo = -lim;
+        *hi = lim;
+    } else if (it.kind == IT_FX) {
+        *lo = 0;
+        *hi = 100;
     } else {
         *lo = 0;
         *hi = 0;
@@ -442,11 +586,16 @@ static int item_enabled(Item it)
 }
 static int item_control_source(Item it)
 {
-    return (it.kind == IT_V && it.idx == PM_MOD_SRC) ||
+    return it.kind == IT_MSRC ||
+           (it.kind == IT_V && it.idx == PM_MOD_SRC) ||
            (it.kind == IT_G && it.idx >= CUT1_SRC && it.idx <= CUT4_SRC);
 }
 static int item_discrete(Item it)
 {
+    if (it.kind == IT_MSRC)
+        return 1;
+    if (it.kind == IT_MDEPTH || it.kind == IT_FX)
+        return 0;
     if (it.kind == IT_V)
         return !(it.idx == INDEX || it.idx == AMOUNT || it.idx == DEPTH || it.idx == MIX || it.idx == FINE ||
                  it.idx == ATTACK || it.idx == DECAY || it.idx == SUSTAIN || it.idx == RELEASE ||
@@ -475,19 +624,33 @@ static int step_discrete(Item it, int old, int delta)
 }
 static void item_write(Item it, int x)
 {
-    if (it.kind == IT_V)
-        CURRENT.v[it.idx][it.col] = (int8_t)x;
-    else if (it.kind == IT_G)
+    if (it.kind == IT_V) {
+        CURRENT.v[it.idx][it.col & 3] = (int8_t)x;
+        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_G) {
         CURRENT.g[it.idx] = (int8_t)x;
-    else if (it.kind == IT_BEND) {
+        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_BEND) {
         int m = CURRENT.g[BEND_TARGETS];
         if (x)
-            m |= 1 << it.col;
+            m |= 1 << (it.col & 3);
         else
-            m &= ~(1 << it.col);
+            m &= ~(1 << (it.col & 3));
         CURRENT.g[BEND_TARGETS] = (int8_t)m;
-    } else if (it.kind == IT_EXTCC)
-        bank.extcc[it.col] = (uint8_t)x;
+        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_EXTCC) {
+        bank.extcc[it.col & 3] = (uint8_t)x;
+        bank_v3_touch_cc(&bank);
+    } else if (it.kind == IT_FX) {
+        CURRENT.fx[it.idx] = (int8_t)x;
+        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_MSRC) {
+        CURRENT.msrc[it.idx][it.col & 3] = (int8_t)x;
+        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_MDEPTH) {
+        CURRENT.mdepth[it.idx][it.col & 3] = (int8_t)x;
+        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    }
 }
 static int edit_step(int enc, Item it, int delta, int fine)
 {
@@ -520,9 +683,14 @@ static int edit_step(int enc, Item it, int delta, int fine)
 static void switch_screen(int s)
 {
     pr_ui.screen = s;
+    pr_ui.sel_state = 0;
     pr_ui.source = 0;
+    if ((pr_ui.btn & BIT(B_SEL)) != 0)
+        pr_ui.sel_used = 1; /* row/section changed while SEL held: release must not step SEL */
     if (screen_is_fx(s))
-        pr_ui.fx_last = s == S_FILTER;
+        pr_ui.fx_last = fx_section_of(s);
+    if (screen_is_edit(s))
+        pr_ui.edit_last = edit_section_of(s);
     if (screen_is_glo(s))
         pr_ui.glo_last = s;
     pr_ui.redraw = ALL;
@@ -536,10 +704,12 @@ static int family_key(int s)
     switch (s) {
     case S_HOME:
         return B_HOME;
-    case S_EDIT:
+    case S_EDIT_OSC:
+    case S_EDIT_PD:
         return B_EDIT;
-    case S_PD:
     case S_FILTER:
+    case S_FX_CHORUS:
+    case S_FX_PLATE:
         return B_FX;
     case S_ENV:
         return B_ENV;
@@ -553,7 +723,10 @@ static void select_move(int d)
 {
     if (!d)
         return;
+    pr_ui.sel_state = 0;
     pr_ui.source = 0;
+    if ((pr_ui.btn & BIT(B_SEL)) != 0)
+        pr_ui.sel_used = 1;
     if (screen_is_glo(pr_ui.screen)) {
         int k = 0;
         while (k < 4 && glo_order[k] != pr_ui.screen)
@@ -579,13 +752,7 @@ static void edit_dial(int i, int delta)
     int held = (pr_ui.btn & BIT(B_SEL)) != 0;
     if (held)
         pr_ui.sel_used = 1;
-    Item it;
-    if (screen_is_mixed(s))
-        it = plain_item(s, row, i);
-    else if (shortcut_active())
-        it = shortcut_item(s, row, i);
-    else
-        it = plain_item(s, row, i);
+    Item it = cell_item(i);
     int oldfocus = pr_ui.focus;
     pr_ui.focus = i;
     pr_ui.announce = 1;
@@ -601,7 +768,7 @@ static void edit_dial(int i, int delta)
             pr_ui.redraw |= HEADER;
         pr_ui.dirty = 1;
         publish();
-        if (screen_is_mixed(s))
+        if (view_is_mixed(s, row, eff_sel_state()))
             mask = ALL;
     }
     pr_ui.redraw |= mask;
@@ -642,36 +809,44 @@ static void pr_input(void)
         pr_ui.row[S_HOME] = 0;
         switch_screen(S_HOME);
     }
-    if (down & BIT(B_EDIT))
-        switch_screen(S_EDIT);
+    if (down & BIT(B_EDIT)) {
+        if (screen_is_edit(pr_ui.screen))
+            switch_screen(edit_order[1 - (pr_ui.edit_last & 1)]);
+        else
+            switch_screen(edit_order[pr_ui.edit_last & 1]);
+    }
     if (down & BIT(B_ENV))
         switch_screen(S_ENV);
     if (down & BIT(B_LFO))
         switch_screen(S_LFO);
     if (down & BIT(B_FX)) {
         if (screen_is_fx(pr_ui.screen))
-            switch_screen(pr_ui.screen == S_PD ? S_FILTER : S_PD);
+            switch_screen(fx_order[(pr_ui.fx_last + 1) % 3]);
         else
-            switch_screen(pr_ui.fx_last ? S_FILTER : S_PD);
+            switch_screen(fx_order[pr_ui.fx_last % 3]);
     }
     if ((down & BIT(B_GLO)) && !screen_is_glo(pr_ui.screen))
         switch_screen(pr_ui.glo_last);
-    int shortcut_here = has_shortcut(pr_ui.screen, pr_ui.row[pr_ui.screen]);
+
+    int nst = row_sel_states(pr_ui.screen, pr_ui.row[pr_ui.screen]);
     if (down & BIT(B_SEL)) {
         pr_ui.sel_used = 0;
-        pr_ui.sel_prev = pr_ui.source;
-        if (shortcut_here) {
+        pr_ui.sel_prev = pr_ui.sel_state;
+        if (nst) {
             pr_ui.redraw = ALL;
             pr_ui.announce = 1;
         }
     }
-    if ((up & BIT(B_SEL)) && shortcut_here) {
-        if (!pr_ui.sel_used)
-            pr_ui.source = !pr_ui.sel_prev;
-        else
-            pr_ui.source = pr_ui.sel_prev;
-        pr_ui.redraw = ALL;
-        pr_ui.announce = 1;
+    if (up & BIT(B_SEL)) {
+        if (nst) {
+            int base = (pr_ui.sel_prev >= 0 && pr_ui.sel_prev < nst) ? pr_ui.sel_prev : 0;
+            pr_ui.sel_state = pr_ui.sel_used ? base : (base + 1) % nst;
+        }
+        pr_ui.source = pr_ui.sel_state != 0;
+        if (nst) {
+            pr_ui.redraw = ALL;
+            pr_ui.announce = 1;
+        }
     }
     int d = plat_enc(EN_SELECT);
     if (d) {
@@ -688,8 +863,13 @@ static void pr_input(void)
     }
     d = plat_enc(EN_PRESET);
     if (d) {
+        /* PRESETS unit step (+-1); SEL held + PRESETS jumps +-16 slots, never
+         * triggering a SEL state step on release. */
+        int sel_held = (btn & BIT(B_SEL)) != 0;
         gesture = 1;
-        pr_ui.slot = wrap_row(pr_ui.slot + d, 4);
+        pr_ui.slot = wrap_row(pr_ui.slot + (sel_held ? d * 16 : d), BANK_SLOTS);
+        if (sel_held)
+            pr_ui.sel_used = 1;
         pr_ui.redraw = ALL;
         pr_ui.announce = 1;
         publish();
@@ -704,18 +884,21 @@ static void pr_input(void)
     if (gesture)
         pr_input_seq++;
     if (down & BIT(B_SAVE)) {
-        if ((pr_ui.dirty || bank_migrated) && plat_store_save(OBJ_BANK, &bank, sizeof bank))
-            app_say("SAVE", "ERROR");
-        else {
-            pr_ui.dirty = 0;
-            bank_migrated = 0;
+        int rc = bank_v3_save_io(&bank, &bank_store_io);
+        pr_ui.dirty = bank.dirty;
+        if (rc < 0) {
+            bank_save_err++;
+            app_say("SAVE", "ERROR"); /* RAM edits, dirty and migrated flags kept for retry */
+        } else {
+            if (rc > 0)
+                bank_save_ok++;
             app_say("BANK", "SAVED");
         }
     }
     uint32_t bright = btn | BIT(family_key(pr_ui.screen)) | (pr_ui.dirty ? BIT(B_SAVE) : 0u) |
-                      ((pr_ui.source || (btn & BIT(B_SEL))) ? BIT(B_SEL) : 0u);
+                      ((pr_ui.sel_state || (btn & BIT(B_SEL))) ? BIT(B_SEL) : 0u);
     uint32_t dim = BIT(B_HOME) | BIT(B_EDIT) | BIT(B_ENV) | BIT(B_LFO) | BIT(B_FX) | BIT(B_GLO);
-    if (has_shortcut(pr_ui.screen, pr_ui.row[pr_ui.screen]))
+    if (nst)
         dim |= BIT(B_SEL);
 #ifdef PLAT_HOST
     host_lit = bright;
@@ -730,6 +913,39 @@ void app_input_only(void)
     if (splash_step(now) == SP_STEP_DONE)
         ui_present(now);   /* présentation unique (dessin, voix/volume, annonces) : redraw remis à 0 */
 }
+/* Fixed 8-byte space-padded preset name, trimmed of trailing spaces for display. */
+static void preset_name8(char out[9])
+{
+    int len = 0;
+    for (int i = 0; i < 8; i++) {
+        char c = CURRENT.name[i];
+        if (c < 0x20 || c > 0x7E)
+            c = ' ';
+        out[i] = c;
+        if (c != ' ')
+            len = i + 1;
+    }
+    out[len] = 0;
+}
+
+/* "001 GLASS" .. "128 INIT" (at most 12 chars + NUL) for English announcements. */
+static void preset_label(char out[16])
+{
+    int n = (pr_ui.slot & (BANK_SLOTS - 1)) + 1;
+    out[0] = (char)('0' + (n / 100) % 10);
+    out[1] = (char)('0' + (n / 10) % 10);
+    out[2] = (char)('0' + n % 10);
+    out[3] = ' ';
+    char nm[9];
+    preset_name8(nm);
+    int j = 0;
+    while (nm[j] && 4 + j < 15) {
+        out[4 + j] = nm[j];
+        j++;
+    }
+    out[4 + j] = 0;
+}
+
 #include "display.h"
 
 /* Un seul appel après pr_input() par passage de boucle. Gère l'arrêt (interruption ou 650 ms)
@@ -829,6 +1045,12 @@ static int param_code(Item it)
         return 210 + it.col;
     if (it.kind == IT_DIAG)
         return 220 + it.col;
+    if (it.kind == IT_FX)
+        return 240 + it.idx;
+    if (it.kind == IT_MSRC)
+        return 250 + it.idx;
+    if (it.kind == IT_MDEPTH)
+        return 260 + it.idx;
     return -1;
 }
 int app_expect(const char *what, int *got)
@@ -845,6 +1067,14 @@ int app_expect(const char *what, int *got)
         *got = item_raw(selected_item());
     else if (!strcmp(what, "source"))
         *got = pr_ui.source;
+    else if (!strcmp(what, "selstate"))
+        *got = pr_ui.sel_state;
+    else if (!strcmp(what, "seleff"))
+        *got = eff_sel_state();
+    else if (!strcmp(what, "selstates"))
+        *got = row_sel_states(pr_ui.screen, pr_ui.row[pr_ui.screen]);
+    else if (!strcmp(what, "editlast"))
+        *got = pr_ui.edit_last;
     else if (!strcmp(what, "fxlast"))
         *got = pr_ui.fx_last;
     else if (!strcmp(what, "glo"))
@@ -882,7 +1112,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "voices"))
         *got = voice_count;
     else if (!strcmp(what, "bankver"))
-        *got = (int)bank.version;
+        *got = (int)BANK_VERSION_V3;
     else if (!strcmp(what, "cc1"))
         *got = bank.extcc[0];
     else if (!strcmp(what, "cc2"))
@@ -904,7 +1134,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "synced"))
         *got = revision == applied;
     else if (!strcmp(what, "snapshot"))
-        *got = revision != 0 && memcmp(&mailbox[revision & 1].patch, &CURRENT, sizeof(Patch)) == 0 &&
+        *got = revision != 0 && memcmp(&mailbox[revision & 1].patch, &CURRENT, sizeof(PatchV3)) == 0 &&
                memcmp(mailbox[revision & 1].extcc, bank.extcc, 4) == 0;
     else if (!strcmp(what, "splash"))
         *got = pr_sp.state;
@@ -916,6 +1146,34 @@ int app_expect(const char *what, int *got)
         *got = (int)pr_sp.band_draws;
     else if (!strcmp(what, "ui_redraw"))
         *got = (int)pr_ui.redraw;
+    else if (!strcmp(what, "preset"))
+        *got = (pr_ui.slot & (BANK_SLOTS - 1)) + 1;
+    else if (!strcmp(what, "migrated"))
+        *got = bank.migrated;
+    else if (!strcmp(what, "degraded"))
+        *got = bank.degraded;
+    else if (!strcmp(what, "loadkind"))
+        *got = bank_load_kind;
+    else if (!strcmp(what, "active_set"))
+        *got = bank.active_set;
+    else if (!strcmp(what, "manifestgen"))
+        *got = (int)(bank.manifest_gen & 0x7fffffffu);
+    else if (!strcmp(what, "selused"))
+        *got = pr_ui.sel_used;
+    else if (!strcmp(what, "saves_ok"))
+        *got = bank_save_ok;
+    else if (!strcmp(what, "saves_fail"))
+        *got = bank_save_err;
+    else if (!strcmp(what, "name0"))
+        *got = (unsigned char)CURRENT.name[0];
+    else if (!strcmp(what, "patch3size"))
+        *got = (int)sizeof(PatchV3);
+    else if (!strcmp(what, "bank3size"))
+        *got = (int)sizeof(BankV3);
+    else if (!strcmp(what, "groupobjsize"))
+        *got = (int)sizeof(GroupObj);
+    else if (!strcmp(what, "groupdirty"))
+        *got = (int)bank.group_dirty;
     else
         return 0;
     return 1;
@@ -944,6 +1202,13 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         printf("  ok ui_reinit %s\n", a);
         return 1;
     }
+    if (!strcmp(cmd, "failsave")) {
+        host_save_fail_at = atoi(a);
+        if (host_save_fail_at < -1)
+            host_save_fail_at = -1;
+        printf("  ok failsave at %d\n", host_save_fail_at);
+        return 1;
+    }
     if (strcmp(cmd, "setcc"))
         return 0;
     int i = atoi(a), v = atoi(b);
@@ -952,10 +1217,21 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
     bank.extcc[i - 1] = (uint8_t)v;
-    pr_ui.dirty = 1;
+    bank_v3_touch_cc(&bank);
+    pr_ui.dirty = bank.dirty;
     pr_ui.redraw |= HEADER;
     publish();
     printf("  ok setcc X%d = %d\n", i, v);
     return 1;
 }
+#endif
+
+#ifdef PLAT_HOST
+/* Read-only test hooks for WASM/host verification of the production BankV3 RAM image. */
+void *app_bank3_ram_ptr(void) { return (void *)&bank; }
+uint32_t app_bank3_ram_size(void) { return (uint32_t)sizeof(BankV3); }
+int app_bank3_load_kind(void) { return bank_load_kind; }
+int app_test_slot_ui(void) { return (int)pr_ui.slot; }
+int app_test_source_ui(void) { return (int)pr_ui.source; }
+int app_test_voices_ui(void) { return (int)engine_count(); }
 #endif

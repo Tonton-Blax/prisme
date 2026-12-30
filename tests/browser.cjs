@@ -1,10 +1,14 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
-const fs = require('node:fs');
+const path = require('node:path');
 
-const PAGE_URL = pathToFileURL(process.cwd() + '/PRISME.html').href;
-const STORE_KEY = 'prisme-emu-store';
+const PAGE_URL = process.env.PRISME_HTML
+  ? pathToFileURL(path.resolve(process.env.PRISME_HTML)).href
+  : pathToFileURL(process.cwd() + '/PRISME.html').href;
+const SHOT_DIR = process.env.PRISME_SHOT_DIR || 'prisme/build';
+const STORE_KEY = process.env.PRISME_STORE_KEY || 'prisme-emu-store';
+const PRODUCTION_STORE_KEY = 'prisme-emu-store';
 
 function watch(page, errors, requests, failed) {
   page.on('console', m => { if (m.type() === 'error') console.log('page console error:', m.text()); });
@@ -13,8 +17,28 @@ function watch(page, errors, requests, failed) {
   page.on('pageerror', e => { console.error(e); errors.push(e); });
 }
 
+// Capture the exact `store` map handed to worklet.js in the `load` message (main-thread MessagePort),
+// proving the page's loadStore filter ran before any WASM write could happen.
+const LOAD_WATCH_INIT = `(() => {
+  if (window.__loadWatchInstalled) return;
+  window.__loadWatchInstalled = true;
+  window.__lastLoadStore = null;
+  const origPost = MessagePort.prototype.postMessage;
+  MessagePort.prototype.postMessage = function(msg, ...rest) {
+    try {
+      if (msg && msg.type === 'load' && msg.store) {
+        const lens = {};
+        for (const k of Object.keys(msg.store)) lens[k] = msg.store[k] ? msg.store[k].byteLength : -1;
+        window.__lastLoadStore = { keys: Object.keys(msg.store).sort(), lens };
+      }
+    } catch (e) {}
+    return origPost.call(this, msg, ...rest);
+  };
+})();`;
+
 async function open(browser, init) {
   const context = await browser.newContext({ viewport: { width: 1180, height: 940 } });
+  await context.addInitScript(LOAD_WATCH_INIT);
   if (init) await context.addInitScript(init);
   const page = await context.newPage();
   const errors = [], requests = [], failed = [];
@@ -28,12 +52,39 @@ async function open(browser, init) {
 }
 
 const lcd = page => page.locator('#screen').evaluate(c => c.toDataURL());
+const bank = (page, opts) => page.evaluate(o => window.prismeBankProbe(o || {}), opts || {});
+
+async function pressHold(page, locator, ms = 110) {
+  const box = await locator.boundingBox();
+  assert(box, 'button has bounding box');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+  await page.waitForTimeout(90);
+}
 
 function v1BankBase64(index0) {
   const b = Buffer.alloc(276);
   b.writeUInt32LE(0x50525301, 0);
-  b[4] = index0; // slot 0, INDEX, OSC1
+  b[4] = index0; // slot 0, INDEX, OSC1 (v1 row 0 col 0)
   return b.toString('base64');
+}
+
+function assertV3ManifestPayload(buf, expectedCc) {
+  assert.equal(buf.length, 52, 'manifest payload is 52 B');
+  assert.equal(buf.readUInt32LE(0), 0x50525303, 'manifest version 0x50525303');
+  assert.equal(buf.readUInt32LE(4), 52, 'manifest bytes field 52');
+  const aset = buf.readUInt32LE(8);
+  assert(aset === 0 || aset === 1, 'active_set 0 or 1');
+  const gen = buf.readUInt32LE(12);
+  assert(gen >= 1 && gen <= 0xFFFFFFFE, 'manifest gen watermark valid');
+  if (expectedCc) assert.deepEqual([...buf.subarray(16, 20)], expectedCc, 'manifest extcc bytes');
+  for (let g = 0; g < 8; g++) {
+    const gg = buf.readUInt32LE(20 + 4 * g);
+    assert(gg >= 1 && gg < gen, 'group_gen below watermark');
+  }
+  return aset;
 }
 
 (async () => {
@@ -41,11 +92,22 @@ function v1BankBase64(index0) {
   try {
     // ---- 1. Offline file:// start, play, edit, SAVE and reload ----
     {
-      const { context, page, errors, requests, failed } = await open(browser);
+      const collisionInit = STORE_KEY === PRODUCTION_STORE_KEY ? null : `(() => {
+        if (!sessionStorage.getItem('prisme-prototype-sentinel')) {
+          localStorage.setItem(${JSON.stringify(PRODUCTION_STORE_KEY)}, 'PRISME-02-PRODUCTION-SENTINEL');
+          sessionStorage.setItem('prisme-prototype-sentinel', '1');
+        }
+      })()`;
+      const { context, page, errors, requests, failed } = await open(browser, collisionInit);
       assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
       const guide = await page.locator('.help').innerText();
-      for (const word of ['GLASS, FLINT, MIST and SINE', 'FX · FILTER', 'Cutoff Mod', 'GLO · MIDI', 'Enable MIDI input'])
+      for (const word of ['GLASS, FLINT, MIST and SINE', 'HOME · Perform',
+                          'EDIT', 'OSC / PD', 'Filter / Chorus / Plate', 'Cutoff Sources',
+                          'Index Control', 'Chorus A (Double)', 'Plate C (22.05 kHz)',
+                          'runs after Chorus', 'filters only the wet signal', 'exact Mix 0 bypass',
+                          'GLO · MIDI', 'Enable MIDI input'])
         assert(guide.includes(word), 'help missing: ' + word);
+      assert((await page.locator('header').innerText()).includes('03 prototype'), 'help version is not 03 prototype');
       assert((await page.locator('text=Credits and licences').count()) === 1);
       const boot = await lcd(page);
       await page.keyboard.down('p');
@@ -53,21 +115,28 @@ function v1BankBase64(index0) {
       assert.notEqual(await lcd(page), boot);
       await page.keyboard.up('p');
       await page.waitForTimeout(650);
-      await page.screenshot({ path: 'prisme/build/browser.png' });
+      await page.screenshot({ path: SHOT_DIR + '/browser.png' });
       const prior = await lcd(page);
       await page.locator('.hit.knob').nth(4).hover();
       await page.mouse.wheel(0, -110);
       await page.waitForTimeout(300);
       assert.notEqual(await lcd(page), prior);
       const save = page.getByRole('button', { name: /^SAVE/i });
-      await save.click();
-      await page.waitForTimeout(1500);
-      assert(await page.evaluate(() => !!localStorage.getItem('prisme-emu-store')));
+      await pressHold(page, save);
+      await page.waitForTimeout(1600);
+      const storedRaw = await page.evaluate(k => localStorage.getItem(k), STORE_KEY);
+      assert(storedRaw, 'localStorage STORE_KEY written after SAVE');
+      const storedObj = JSON.parse(storedRaw);
+      assert.equal(Buffer.from(storedObj['0'], 'base64').length, 52, 'manifest stored under key "0"');
+      for (const k of Object.keys(storedObj)) assert(/^(0|[1-9][0-9]*)$/.test(k) && Number(k) < 19, 'canonical key ' + k);
       await page.reload();
       await page.click('#go');
       await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
       await page.waitForTimeout(700);
-      assert(await page.evaluate(() => !!localStorage.getItem('prisme-emu-store')));
+      assert(await page.evaluate(k => !!localStorage.getItem(k), STORE_KEY));
+      if (STORE_KEY !== PRODUCTION_STORE_KEY)
+        assert.equal(await page.evaluate(k => localStorage.getItem(k), PRODUCTION_STORE_KEY),
+          'PRISME-02-PRODUCTION-SENTINEL', 'production store key was written by prerelease');
       assert.notEqual(await lcd(page), boot);
       assert.deepEqual(errors, []);
       assert.deepEqual(failed, []);
@@ -75,7 +144,6 @@ function v1BankBase64(index0) {
       console.log('Chrome file:// offline SAVE/reload OK', await page.locator('#status').textContent());
       await context.close();
     }
-
     // ---- 2. Optional Web MIDI: explicit request, CC/bend, held-note release on switch/off/unplug ----
     {
       const init = `(() => {
@@ -259,43 +327,307 @@ function v1BankBase64(index0) {
       await context.close();
     }
 
-    // ---- 4. Old v1 web bank in localStorage migrates on SAVE and reloads ----
+
+    // ---- 4. v1 web bank in localStorage migrates in RAM without implicit write, SAVE commits v3, reloads ----
     {
-      const context = await browser.newContext({ viewport: { width: 1180, height: 940 } });
-      const page = await context.newPage();
-      const errors = [], requests = [], failed = [];
-      watch(page, errors, requests, failed);
-      await context.setOffline(true).catch(() => {});
-      await page.goto(PAGE_URL);
+      const { context, page, errors, requests, failed } = await open(browser);
       const old = v1BankBase64(41);
       await page.evaluate(([key, b64]) => localStorage.setItem(key, JSON.stringify({ 0: b64 })), [STORE_KEY, old]);
       await page.reload();
       await page.click('#go');
       await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
-      await page.waitForTimeout(500);
-      // Reading a v1 bank must not overwrite it until SAVE.
-      let stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key))['0'], STORE_KEY);
-      assert.equal(Buffer.from(stored, 'base64').length, 276);
-      await page.getByRole('button', { name: /^SAVE/i }).click();
-      await page.waitForTimeout(1500);
-      stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key))['0'], STORE_KEY);
-      let bank = Buffer.from(stored, 'base64');
-      assert.equal(bank.length, 396);
-      assert.equal(bank.readUInt32LE(0), 0x50525302);
-      assert.equal(bank[4], 41, 'v1 sound value not preserved');
-      assert.deepEqual([...bank.subarray(392, 396)], [1, 2, 11, 64]);
+      await page.waitForTimeout(900);
+      // Reading a v1 bank must not overwrite it in localStorage until SAVE.
+      const rawBefore = await page.evaluate(key => localStorage.getItem(key), STORE_KEY);
+      assert.deepEqual(JSON.parse(rawBefore), { 0: old }, 'v1 localStorage untouched before SAVE');
+      const b0 = await bank(page);
+      assert(b0 && b0.loadKind === 1 + 1, 'v1 loadKind = 2: ' + JSON.stringify(b0));
+      assert.equal(b0.migrated, 1);
+      assert.equal(b0.dirty, 0);
+      assert.equal(b0.cur.index0, 41, 'v1 slot 0 INDEX preserved in RAM');
+      assert.equal(b0.cur.name, 'GLASS   ');
+      assert.deepEqual(b0.extcc, [1, 2, 11, 64]);
+
+      await pressHold(page, page.getByRole('button', { name: /^SAVE/i }));
+      await page.waitForTimeout(1800);
+      const savedRaw = await page.evaluate(key => localStorage.getItem(key), STORE_KEY);
+      const saved = JSON.parse(savedRaw);
+      const keys = Object.keys(saved);
+      assert.equal(keys.length, 9, 'SAVE publishes manifest + 8 groups = 9 localStorage entries: ' + keys);
+      const aset = assertV3ManifestPayload(Buffer.from(saved['0'], 'base64'), [1, 2, 11, 64]);
+      for (let g = 0; g < 8; g++) {
+        const k = String(3 + 8 * aset + g);
+        assert(saved[k], 'active group key present: ' + k);
+        const go = Buffer.from(saved[k], 'base64');
+        assert.equal(go.length, 2208);
+        assert.equal(go.readUInt32LE(0), 0x50524733, 'group magic PRG3');
+      }
+      const g0 = Buffer.from(saved[String(3 + 8 * aset)], 'base64');
+      assert.equal(g0[16], 41, 'group 0 preset 0 INDEX[0] = 41 inside GroupObj payload');
+      assert.equal(g0.subarray(16 + 129, 16 + 137).toString('ascii'), 'GLASS   ');
+      assert.equal(g0.subarray(16 + 4 * 137 + 129, 16 + 4 * 137 + 137).toString('ascii'), 'INIT    ');
+
       await page.reload();
       await page.click('#go');
       await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
-      await page.waitForTimeout(500);
-      bank = Buffer.from(await page.evaluate(key => JSON.parse(localStorage.getItem(key))['0'], STORE_KEY), 'base64');
-      assert.equal(bank.length, 396);
-      assert.equal(bank.readUInt32LE(0), 0x50525302);
-      assert.equal(bank[4], 41);
+      await page.waitForTimeout(900);
+      const bAfter = await bank(page);
+      assert.equal(bAfter.loadKind, 3, 'reloaded as native v3');
+      assert.equal(bAfter.migrated, 0);
+      assert.equal(bAfter.dirty, 0);
+      assert.equal(bAfter.cur.index0, 41, 'preset 0 survives reload');
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), STORE_KEY), savedRaw,
+        'clean v3 reload did not rewrite localStorage');
       assert.deepEqual(errors, []);
-      console.log('Chrome old v1 web bank migration/reload OK');
+      assert.deepEqual(failed, []);
+      assert(requests.every(u => u.startsWith('file:') || u.startsWith('data:')));
+      console.log('Chrome old v1 web bank migration -> RAM only -> SAVE v3 (52 B manifest + 8 groups) -> reload OK');
       await context.close();
     }
+
+    // ---- 5. 128 presets, SEL+PRESETS +-16 without release toggle, slot 128 edit + SAVE + reload ----
+    {
+      const { context, page, errors } = await open(browser);
+      // Boot HOME row 0 explicitly.
+      await pressHold(page, page.getByRole('button', { name: /^HOME($|,)/ }));
+      let b = await bank(page);
+      assert.equal(b.slot, 0);
+      assert.equal(b.cur.name, 'GLASS   ');
+
+      // Unit PRESETS steps via keyboard on PRESETS knob.
+      const presetKnob = page.locator('[aria-label="PRESETS"]');
+      await presetKnob.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(120);
+      b = await bank(page);
+      assert.equal(b.slot, 1, 'unit PRESETS +1 -> slot 1');
+      assert.equal(b.cur.name, 'FLINT   ');
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForTimeout(120);
+      b = await bank(page);
+      assert.equal(b.slot, 0, 'unit PRESETS -1 -> slot 0');
+
+      // Jump to slot 127 (preset 128) by net encoder delta (linear modulo 128).
+      const delta = (127 - b.slot + 128) % 128;
+      await page.evaluate((n) => {
+        const el = document.querySelector('[aria-label="PRESETS"]');
+        for (let i = 0; i < n; i++) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      }, delta);
+      await page.waitForTimeout(400);
+      b = await bank(page);
+      assert.equal(b.slot, 127, 'reached preset index 127');
+      assert.equal(b.cur.name, 'INIT    ', 'preset 128 is INIT');
+      assert.equal(b.s128.index0, b.cur.index0);
+
+      // Edit slot 128 PM Amount with KNOB 1 on HOME row 1, then SAVE and reload.
+      const selectKnob = page.locator('[aria-label="SELECT"]');
+      await selectKnob.focus();
+      await page.keyboard.press('ArrowRight'); // HOME Perform -> PM Amount (VALUE)
+      await page.waitForTimeout(120);
+      const beforeIdx = b.s128.index0;
+      const k1 = page.locator('[aria-label="KNOB 1"]');
+      await k1.focus();
+      for (let i = 0; i < 6; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(55); }
+      await page.waitForTimeout(150);
+      const afterEdit = await bank(page);
+      assert(afterEdit.s128.index0 !== beforeIdx, 'slot 128 INDEX[0] edited in RAM');
+      assert(afterEdit.cur.index0 === afterEdit.s128.index0);
+      assert.equal(afterEdit.dirty, 1, 'editing slot 128 marks bank dirty');
+
+      // SEL held + PRESETS +-16 on PM Amount, release does not toggle source.
+      await pressHold(page, page.getByRole('button', { name: /^HOME($|,)/ }));
+      await selectKnob.focus();
+      await page.keyboard.press('ArrowRight'); // HOME Perform -> PM Amount
+      await page.waitForTimeout(120);
+      b = await bank(page);
+      assert.equal(b.source, 0);
+      await pressHold(page, page.getByRole('button', { name: /^SEL($|,)/ })); // tap SEL -> PM Source
+      b = await bank(page);
+      assert.equal(b.source, 1, 'SEL tap toggled source to 1 on PM Amount');
+
+      const selLoc = page.getByRole('button', { name: /^SEL($|,)/ });
+      const selBox = await selLoc.boundingBox();
+      await page.mouse.move(selBox.x + selBox.width / 2, selBox.y + selBox.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(100);
+      await presetKnob.focus();
+      const sBefore = (await bank(page)).slot;
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(120);
+      assert.equal((await bank(page)).slot, (sBefore + 16) % 128, 'SEL+PRESETS ArrowRight = +16 slots');
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForTimeout(120);
+      assert.equal((await bank(page)).slot, sBefore, 'SEL+PRESETS ArrowLeft = -16 slots');
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForTimeout(120);
+      assert.equal((await bank(page)).slot, (sBefore - 16 + 128) % 128, 'SEL+PRESETS wrap -16');
+      await page.mouse.up(); // release SEL
+      await page.waitForTimeout(120);
+      b = await bank(page);
+      assert.equal(b.source, 1, 'SEL release after PRESETS turn did NOT toggle source (stays 1)');
+      assert.equal(b.slot, (sBefore - 16 + 128) % 128, 'slot unchanged on SEL release');
+
+      // SAVE (while dirty from slot 128 edit — HOME SEL turns did not dirty further, still dirty=1) and reload.
+      assert.equal(b.dirty, 1);
+      await pressHold(page, page.getByRole('button', { name: /^SAVE/i }));
+      await page.waitForTimeout(1700);
+      b = await bank(page);
+      assert.equal(b.dirty, 0, 'SAVE cleared dirty on Chrome');
+
+      const savedIdx128 = b.s128.index0;
+      await page.reload();
+      await page.click('#go');
+      await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(900);
+      b = await bank(page);
+      assert.equal(b.loadKind, 3, 'Chrome reload native v3');
+      assert.equal(b.s128.index0, savedIdx128, 'preset 128 edit survived Chrome SAVE + reload');
+      assert.notEqual(b.s128.index0, beforeIdx, 'persisted slot 128 differs from initial INIT value');
+      assert.deepEqual(errors, []);
+      console.log('Chrome 128 presets navigation, SEL+PRESETS +-16 safe release, slot 128 SAVE/reload OK');
+      await context.close();
+    }
+
+    // ---- 6. localStorage poison filtering before worklet load; corrupt JSON safe ----
+    {
+      // 6a. Create a clean saved v3 bank in localStorage and capture clean load summary + RAM state.
+      const a = await open(browser);
+      // Make a distinctive PM Amount edit on preset 1 so SAVE writes objects.
+      const selectA = a.page.locator('[aria-label="SELECT"]');
+      await selectA.focus();
+      await a.page.keyboard.press('ArrowRight'); // HOME Perform -> PM Amount
+      await a.page.waitForTimeout(120);
+      const k1a = a.page.locator('[aria-label="KNOB 1"]');
+      await k1a.focus();
+      for (let i = 0; i < 4; i++) { await a.page.keyboard.press('ArrowRight'); await a.page.waitForTimeout(60); }
+      const editCheck = await bank(a.page);
+      assert.equal(editCheck.dirty, 1, 'KNOB 1 edit marks bank dirty before SAVE in 6a');
+      await pressHold(a.page, a.page.getByRole('button', { name: /^SAVE/i }));
+      await a.page.waitForTimeout(1700);
+      const validRaw = await a.page.evaluate(k => localStorage.getItem(k), STORE_KEY);
+      // Reload once so the browser boots natively from that saved v3 store (loadKind 3, 0 store writes).
+      await a.page.reload();
+      await a.page.click('#go');
+      await a.page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await a.page.waitForTimeout(900);
+      const cleanLoad = await a.page.evaluate(() => window.__lastLoadStore);
+      const bClean = await bank(a.page);
+      assert(bClean && bClean.loadKind === 3);
+      assert.equal(bClean.storeWrites, 0, 'clean v3 boot from saved store writes nothing');
+      const validObj = JSON.parse(validRaw);
+      const validKeys = Object.keys(validObj).map(Number).sort((x, y) => x - y);
+      // Find group object IDs (3..18) NOT currently populated in store (absent/inactive set).
+      const absentGrpObjs = [];
+      for (let o = 3; o <= 18; o++) if (!Object.hasOwn(validObj, String(o))) absentGrpObjs.push(o);
+      assert(absentGrpObjs.length >= 2, 'at least 2 absent group IDs available for poison size tests');
+      await a.context.close();
+
+      // 6b. Poison localStorage with aliases of 0, out-of-range keys, __proto__, oversized/invalid values.
+      const overObj = absentGrpObjs[0], overObj2 = absentGrpObjs[1];
+      const nonStrObj = absentGrpObjs[2] || absentGrpObjs[0];
+      const poisonEntries = [
+        ['00', Buffer.from('EVIL_ALIAS_ZERO1').toString('base64')],
+        [' 0', Buffer.from('EVIL_SPACE_ZERO').toString('base64')],
+        ['+0', Buffer.from('EVIL_PLUS_ZERO_').toString('base64')],
+        ['constructor', Buffer.from('C'.repeat(40)).toString('base64')],
+        ['99', Buffer.from('Z'.repeat(32)).toString('base64')],   // stock worklet wrote this at WASM address 0
+        ['-1', Buffer.from('}'.repeat(32)).toString('base64')],   // stock worklet wrote this at WASM address 0
+        ['19', Buffer.from('P'.repeat(32)).toString('base64')],
+        ['1e0', Buffer.from('E'.repeat(64)).toString('base64')], // numeric alias of 1 (OBJ_PANEL)
+        ['-0', Buffer.from('NEGZERO').toString('base64')],
+        [String(overObj), Buffer.from('Q'.repeat(5000)).toString('base64')], // oversized > 3840 on real group ID
+        ['2', '!!!not-valid-base64!!!'],
+        ['1', ''], // empty payload rejected (0 bytes)
+        ['__proto__', Buffer.from('PROTO_POISON').toString('base64')],
+      ];
+      // Build raw JSON text manually so "__proto__" is an own JSON key, plus a non-string value on a spare ID.
+      const parts = [];
+      for (const [k, v] of poisonEntries) parts.push(JSON.stringify(k) + ':' + JSON.stringify(v));
+      parts.push(JSON.stringify(String(nonStrObj)) + ':12345'); // non-string value
+      for (const [k, v] of Object.entries(validObj)) parts.push(JSON.stringify(k) + ':' + JSON.stringify(v));
+      const poisonRaw = '{' + parts.join(',') + '}';
+
+      const b6 = await browser.newContext({ viewport: { width: 1180, height: 940 } });
+      await b6.addInitScript(LOAD_WATCH_INIT);
+      const page6 = await b6.newPage();
+      const errors6 = [], requests6 = [], failed6 = [];
+      watch(page6, errors6, requests6, failed6);
+      await b6.setOffline(true).catch(() => {});
+      await page6.goto(PAGE_URL);
+      const protoPropsBefore = await page6.evaluate(() => Object.getOwnPropertyNames(Object.prototype).length);
+      await page6.evaluate(([k, raw]) => localStorage.setItem(k, raw), [STORE_KEY, poisonRaw]);
+      await page6.reload();
+      await page6.click('#go');
+      await page6.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await page6.waitForTimeout(1000);
+
+      const pbank = await bank(page6, { objs: [1, 2, overObj, overObj2, nonStrObj] });
+      assert(pbank, 'bank probe responded');
+      assert.equal(pbank.loadKind, 3, 'valid v3 manifest still loaded despite 0-aliasing poison keys');
+      assert.equal(pbank.degraded, 0, 'no group degraded by poison');
+      assert.equal(pbank.dirty, 0);
+      assert.equal(pbank.cur.index0, bClean.cur.index0, 'current preset value identical to clean saved bank');
+      assert.equal(pbank.storeWrites, 0, 'boot after filtered load wrote zero store objects');
+      assert.equal(pbank.storeLens['1'], -1, 'poison key "1" (empty value) never entered WASM store');
+      assert.equal(pbank.storeLens['2'], -1, 'poison key "2" (bad base64) never entered WASM store');
+      assert.equal(pbank.storeLens[String(overObj)], -1, 'oversized (>3840 B) object for ID ' + overObj + ' rejected');
+      assert.equal(pbank.storeLens[String(overObj2)], -1, 'absent inactive object ' + overObj2 + ' still empty');
+      assert.equal(pbank.storeLens[String(nonStrObj)], -1, 'non-string value rejected for ID ' + nonStrObj);
+
+      const pLoad = await page6.evaluate(() => window.__lastLoadStore);
+      assert(pLoad, 'captured load store message');
+      assert.deepEqual(pLoad.keys, cleanLoad.keys, 'exact same valid object keys reached worklet as clean load');
+      assert.deepEqual(pLoad.lens, cleanLoad.lens, 'exact same byte lengths for every key reaching worklet');
+
+      const protoPropsAfter = await page6.evaluate(() => Object.getOwnPropertyNames(Object.prototype).length);
+      assert.equal(protoPropsAfter, protoPropsBefore, 'Object.prototype not polluted by __proto__ key');
+
+      // localStorage untouched before explicit SAVE (still contains our exact poisonRaw string).
+      assert.equal(await page6.evaluate(k => localStorage.getItem(k), STORE_KEY), poisonRaw,
+        'load/migration never implicitly rewrote localStorage');
+
+      // Explicit SAVE of a dirty bank rewrites localStorage cleanly with only canonical keys 0..18.
+      const select6 = page6.locator('[aria-label="SELECT"]');
+      await select6.focus();
+      await page6.keyboard.press('ArrowRight'); // HOME Perform -> PM Amount
+      await page6.waitForTimeout(120);
+      const k1b = page6.locator('[aria-label="KNOB 1"]');
+      await k1b.focus();
+      await page6.keyboard.press('ArrowRight');
+      await page6.waitForTimeout(100);
+      assert.equal((await bank(page6)).dirty, 1, 'edit before SAVE dirties bank in 6b');
+      await pressHold(page6, page6.getByRole('button', { name: /^SAVE/i }));
+      await page6.waitForTimeout(1800);
+      assert.equal((await bank(page6)).dirty, 0, 'SAVE cleared dirty in 6b');
+      const afterSaveObj = JSON.parse(await page6.evaluate(k => localStorage.getItem(k), STORE_KEY));
+      for (const k of Object.keys(afterSaveObj))
+        assert(/^(0|[1-9][0-9]*)$/.test(k) && Number(k) < 19, 'post-SAVE canonical key ' + k);
+      assert(!Object.hasOwn(afterSaveObj, '99') && !Object.hasOwn(afterSaveObj, '00'), 'poison keys purged after SAVE');
+      assertV3ManifestPayload(Buffer.from(afterSaveObj['0'], 'base64'), [1, 2, 11, 64]);
+
+      assert.deepEqual(errors6, []);
+      assert.deepEqual(failed6, []);
+      assert(requests6.every(u => u.startsWith('file:') || u.startsWith('data:')));
+      console.log('Chrome localStorage poison filter OK (0-alias, OOB 99/-1, __proto__, oversized, bad b64, exact clean load parity)');
+      await b6.close();
+
+      // 6c. Corrupt JSON in localStorage: boots factory defaults, writes nothing, localStorage untouched.
+      const c = await open(browser);
+      await c.page.evaluate(([k, raw]) => localStorage.setItem(k, raw), [STORE_KEY, '{broken json']);
+      await c.page.reload();
+      await c.page.click('#go');
+      await c.page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await c.page.waitForTimeout(800);
+      const cb = await bank(c.page);
+      assert.equal(cb.loadKind, 0, 'corrupt JSON boots defaults (loadKind 0)');
+      assert.equal(cb.cur.name, 'GLASS   ');
+      assert.equal(cb.storeWrites, 0, 'corrupt JSON boot writes nothing');
+      assert.equal(await c.page.evaluate(k => localStorage.getItem(k), STORE_KEY), '{broken json');
+      assert.deepEqual(c.errors, []);
+      console.log('Chrome corrupt localStorage JSON safe boot OK');
+      await c.context.close();
+    }
+
   } finally {
     await browser.close();
   }

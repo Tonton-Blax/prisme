@@ -1,0 +1,292 @@
+# Lot 11 UI: PRESETS unit step 1..128, SEL+PRESETS +-16 without release gesture,
+# 3-digit number + 8-char English name on LCD and English announcements,
+# explicit SAVE persistence, CC remap via real UI knobs and MIDI.
+wait 800
+listen
+expect page 0
+expect row 0
+expect param 102
+expect value 86
+turn SELECT 1
+expect row 1
+expect preset 1
+expect slot 0
+expect value 32
+expect name0 71
+expect dirty 0
+expect led_save 0
+expect store_tries 0
+fbdump lcd_001.bin
+shot preset001.png
+
+# Unit steps +1 through 002 FLINT, 003 MIST, 004 SINE, 005 INIT.
+turn PRESET 1
+expect slot 1
+expect preset 2
+expect name0 70
+expect value 50
+wait 60
+said 002 FLINT
+turn PRESET 1
+expect slot 2
+expect preset 3
+expect name0 77
+expect value 12
+wait 60
+said 003 MIST
+turn PRESET 1
+expect slot 3
+expect preset 4
+expect name0 83
+expect value 0
+wait 60
+said 004 SINE
+turn PRESET 1
+expect slot 4
+expect preset 5
+expect name0 73
+expect value 0
+wait 60
+said 005 INIT
+fbdump lcd_005.bin
+shot preset005.png
+expect dirty 0
+expect store_tries 0
+
+# Wrap to 128 INIT with unit -1, play and edit it, verify independence from 005 and 127.
+turn PRESET -5
+expect slot 127
+expect preset 128
+expect name0 73
+expect value 0
+wait 60
+said 128 INIT
+key 7 down
+wait 80
+expect voices 1
+expect peak_db_min -50
+key 7 up
+wait 120
+expect voices 0
+turn K1 7
+expect value 7
+expect dirty 1
+expect led_save 1
+wait 40
+expect synced 1
+expect snapshot 1
+fbdump lcd_128_dirty.bin
+turn PRESET -1
+expect slot 126
+expect preset 127
+expect value 0
+spin PRESET -122
+wait 20
+expect slot 4
+expect value 0
+spin PRESET 123
+wait 20
+expect slot 127
+expect value 7
+
+# Wrap forward and backward across 128 boundary.
+turn PRESET 1
+expect slot 0
+expect preset 1
+expect value 32
+expect name0 71
+wait 60
+said 001 GLASS
+turn PRESET -1
+expect slot 127
+expect preset 128
+expect value 7
+# Capture clean header after SAVE below.
+
+# Explicit SAVE persists all 128 slots incl. slot 128 edit; LED and dirty clear.
+tap SAVE
+wait 60
+expect dirty 0
+expect led_save 0
+expect store_tries 9
+expect store_writes 9
+said BANK SAVED
+wait 1500
+fbdump lcd_128_clean.bin
+reboot
+wait 800
+turn SELECT 1
+expect row 1
+expect store_tries 9
+expect store_writes 9
+expect loadkind 3
+expect preset 1
+expect value 32
+expect dirty 0
+spin PRESET 127
+wait 60
+expect slot 127
+expect preset 128
+expect value 7
+fbdump lcd_128_after_reboot.bin
+
+# --- SEL + PRESETS jumps +-16 slots per detent, never steps SEL on SEL release ---
+# Also verify SEL+PRESETS works on Perform (no SEL row) first.
+reboot
+wait 800
+expect slot 0
+expect row 0
+press SEL
+turn PRESET 1
+expect slot 16
+release SEL
+wait 40
+expect source 0
+expect slot 16
+# Back to slot 0 and onto HOME PM Amount row 1 (has 4 SEL states).
+spin PRESET -16
+wait 20
+spin SELECT 1
+wait 20
+expect slot 0
+expect row 1
+expect source 0
+# Tap SEL once -> PM Source sub-state (sel_state 1, source mirror 1).
+tap SEL
+wait 40
+expect source 1
+expect selstate 1
+press SEL
+wait 40
+expect selused 0
+expect source 1
+turn PRESET 1
+expect slot 16
+expect preset 17
+expect selused 1
+spin PRESET 2
+wait 20
+expect slot 48
+expect preset 49
+turn PRESET -1
+expect slot 32
+expect preset 33
+release SEL
+wait 60
+# Release must NOT toggle source from 1 back to 0.
+expect source 1
+expect slot 32
+expect preset 33
+expect dirty 0
+
+# SELECT away and back resets SEL sub-state to VALUE (0).
+spin SELECT -1
+wait 20
+spin SELECT 1
+wait 20
+expect row 1
+expect selstate 0
+expect source 0
+# SEL + PRESETS with source = 0: negative jumps wrap modulo 128 (32 - 32 = 0, then -16 -> 112).
+press SEL
+wait 40
+turn PRESET -2
+expect slot 0
+turn PRESET -1
+expect slot 112
+expect preset 113
+release SEL
+wait 60
+expect source 0
+expect slot 112
+expect preset 113
+# Once SEL released, PRESETS returns to unit +-1 steps.
+turn PRESET 1
+expect slot 113
+expect preset 114
+turn PRESET -1
+expect slot 112
+expect preset 113
+expect store_writes 9
+expect store_tries 9
+expect dirty 0
+
+# SEL held + K source borrow on PM Amount VALUE: edits PM Source, keeps setting, restores VALUE mode.
+press SEL
+turn K1 1
+expect param 1
+release SEL
+wait 40
+expect param 0
+expect selstate 0
+# Verify PM Source edit kept by stepping into PM Source state then back to VALUE via SELECT.
+spin SELECT 1
+wait 20
+spin SELECT -1
+wait 20
+tap SEL
+wait 40
+expect param 1
+expect value >0
+tap HOME
+wait 20
+
+# --- CC remap on GLO MIDI via real K knobs, SAVE, reboot and MIDI routing ---
+tap HOME
+tap GLO
+expect page 6
+turn SELECT 3
+expect page 9
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+turn K1 5
+expect cc1 6
+expect value 6
+expect dirty 1
+expect led_save 1
+turn K2 72
+expect cc2 74
+expect value 74
+# Bounds clamp 0..119.
+turn K3 150
+expect cc3 119
+turn K3 -200
+expect cc3 0
+turn K3 11
+expect cc3 11
+# New CC6 (0x06) reaches X1 immediately in RAM snapshot; old CC1 does not.
+midi B0 06 7F
+wait 100
+expect x1 1000
+midi B0 06 00
+wait 100
+expect x1 0
+midi B0 01 7F
+wait 100
+expect x1 0
+midi B0 01 00
+wait 40
+tap SAVE
+wait 60
+expect dirty 0
+expect led_save 0
+said BANK SAVED
+reboot
+wait 800
+expect cc1 6
+expect cc2 74
+expect cc3 11
+expect cc4 64
+expect dirty 0
+expect loadkind 3
+expect store_tries 18
+midi B0 06 7F
+wait 100
+expect x1 1000
+midi B0 06 00
+wait 100
+expect x1 0
+expect store_tries 18
+expect store_writes 18

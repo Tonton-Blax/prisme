@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
-"""Reproducible pi32v2 benchmark of both filter models at four voices.
+"""Reproducible pi32v2 benchmark of both filter models at four voices (Lot 12 UI + v3 routes).
 
 Each configuration is built from an isolated copy of prisme/ under
 prisme/build/filter-bench/, with the test-only compile definition
-PRISME_BENCH_FILTER=1 (K35) or 2 (Ladder).  The normal firmware and make
-strict are untouched: factory presets still start with the filter off.
+PRISME_BENCH_FILTER=1 (K35) or 2 (Ladder). The normal firmware and make
+strict are untouched; PRISME_BENCH_FILTER keeps all four engine cutoff
+links active in the DSP engine on every engine_set (regardless of UI source
+edits), while our gestures also activate production v3 Ratio/Fine/Level
+modulation routes through the real Lot 12 UI (EDIT OSC and HOME Perform/Level).
 
-The test-only macro in engine.c forces the filter on with Cutoff 55 %,
-Resonance 50 %, Drive 50 %, four active cutoff links (L1 +35 %, L2 -30 %,
-X1 +45 %, KEY +60 %) and PM Mod on all four operators (VEL +75 %).  The
-scripted run lasts 30 s: four-note chords, a PRESETS +2 pass through FLINT
-(mono) followed by a replayed chord, voice-stealing bursts, MIDI CC1 (X1)
-and pitch bend, and screen/encoder gestures across HOME, EDIT, FX PD/FILTER,
-ENV, LFO and GLO.  The final RAM is checked for all of these.
-
-Mono is built with FM1B_CPU2=0 (prisme/fm1.toml now defaults to the second
-core); the one-core run is reported honestly as a comparison, including any
-70 % or missed-block exceedance.  The retained two-core configuration must
-stay under 70 % with zero missed blocks.
+The scripted run lasts 30 s: four-note chords, PRESETS +1 twice through FLINT
+(mono) to MIST (poly), voice-stealing bursts, MIDI CC1 (X1) and pitch bend, and
+Lot 12 screen/encoder gestures across HOME Perform/PM/Color/Level (4-state PM
+SEL, Color PD Source/PD Amount, borrow), EDIT OSC and PD, FX Filter/Chorus/Plate
+sections with SEL base/source/depth states, ENV, LFO and GLO. The final RAM is
+checked for all of these, including active-route state fields and pr_ui offsets
+pinned by _Static_assert in app.c.
 """
 import json
 import os
@@ -43,200 +41,336 @@ ALL_OFF = "803c00804000804300804700804a00804e00"
 CC_VALUES = [127, 64, 0, 96, 32]
 
 
+S_HOME, S_EDIT_OSC, S_EDIT_PD, S_FILTER, S_ENV, S_LFO = 0, 1, 2, 3, 4, 5
+S_G_PLAY, S_G_SOUND, S_G_BEND, S_G_MIDI, S_G_DSP = 6, 7, 8, 9, 10
+S_FX_CHORUS, S_FX_PLATE = 11, 12
+FX_ORDER = (S_FILTER, S_FX_CHORUS, S_FX_PLATE)
+EDIT_ORDER = (S_EDIT_OSC, S_EDIT_PD)
+GLO_ORDER = (S_G_PLAY, S_G_SOUND, S_G_BEND, S_G_MIDI, S_G_DSP)
+
+
+def row_count(s):
+    if s in (S_HOME, S_EDIT_OSC, S_ENV, S_G_PLAY, S_G_SOUND):
+        return 4
+    if s in (S_EDIT_PD, S_LFO):
+        return 3
+    return 1
+
+
+def row_sel_states(s, row):
+    if s == S_HOME:
+        return 4 if row == 1 else (0 if row == 0 else 3)
+    if s == S_EDIT_OSC:
+        return 4 if row == 3 else 3
+    if s == S_EDIT_PD:
+        return 3 if row == 0 else 0
+    if s == S_FILTER:
+        return 3
+    return 0
+
+
+class Plan:
+    """Cursor-based FM1_BENCH_KEYS script with Lot-12 navigation model."""
+
+    def __init__(self):
+        self.t = 1100
+        self.ev = []
+        self.screen = S_HOME
+        self.row = [0] * 13
+        self.focus = 0
+        self.slot = 0
+        self.sel_state = 0
+        self.sel_prev = 0
+        self.sel_used = False
+        self.btn_sel = False
+        self.fx_last = 0
+        self.edit_last = 0
+        self.glo_last = S_G_PLAY
+
+    def emit(self, t, action):
+        self.ev.append((t, action))
+
+    def at(self, t, action):
+        self.ev.append((t, action))
+
+    def switch(self, s):
+        self.screen = s
+        self.sel_state = 0
+        if self.btn_sel:
+            self.sel_used = True
+        if s in FX_ORDER:
+            self.fx_last = FX_ORDER.index(s)
+        if s in EDIT_ORDER:
+            self.edit_last = EDIT_ORDER.index(s)
+        if S_G_PLAY <= s <= S_G_DSP:
+            self.glo_last = s
+
+    def btn_down(self, name):
+        if name == 'HOME':
+            self.row[S_HOME] = 0
+            self.switch(S_HOME)
+        elif name == 'EDIT':
+            self.switch(EDIT_ORDER[1 - self.edit_last] if self.screen in EDIT_ORDER else EDIT_ORDER[self.edit_last])
+        elif name == 'ENV':
+            self.switch(S_ENV)
+        elif name == 'LFO':
+            self.switch(S_LFO)
+        elif name == 'FX':
+            self.switch(FX_ORDER[(self.fx_last + 1) % 3] if self.screen in FX_ORDER else FX_ORDER[self.fx_last % 3])
+        elif name == 'GLO':
+            if not (S_G_PLAY <= self.screen <= S_G_DSP):
+                self.switch(self.glo_last)
+        elif name == 'SEL':
+            self.btn_sel = True
+            self.sel_used = False
+            self.sel_prev = self.sel_state
+
+    def btn_up(self, name):
+        if name == 'SEL':
+            self.btn_sel = False
+            nst = row_sel_states(self.screen, self.row[self.screen])
+            if nst:
+                base = self.sel_prev if 0 <= self.sel_prev < nst else 0
+                self.sel_state = base if self.sel_used else (base + 1) % nst
+
+    def btn(self, name, hold=100, after=80):
+        t0 = self.t
+        self.emit(t0, name)
+        self.btn_down(name)
+        self.emit(t0 + hold, name + '^')
+        self.btn_up(name)
+        self.t = t0 + hold + after
+
+    def sel_tap(self):
+        assert row_sel_states(self.screen, self.row[self.screen]) > 0
+        self.btn('SEL', hold=100, after=90)
+
+    def enc(self, e, d, after=None):
+        t0 = self.t
+        assert d != 0
+        self.emit(t0, f"{e}:{d:+d}" if d > 0 else f"{e}:{d}")
+        if e == 'e0':
+            self.sel_state = 0
+            if self.btn_sel:
+                self.sel_used = True
+            if S_G_PLAY <= self.screen <= S_G_DSP:
+                k = GLO_ORDER.index(self.screen)
+                self.glo_last = GLO_ORDER[(k + d) % 5]
+                self.screen = self.glo_last
+            else:
+                n = row_count(self.screen)
+                self.row[self.screen] = (self.row[self.screen] + d) % n
+        elif e == 'e1':
+            self.focus = (self.focus + d) % 4
+        elif e == 'e6':
+            self.slot = (self.slot + (d * 16 if self.btn_sel else d)) % 128
+            if self.btn_sel:
+                self.sel_used = True
+        else:
+            if self.btn_sel:
+                self.sel_used = True
+            self.focus = int(e[1]) - 2
+        self.t = t0 + (after if after is not None else max(125, 14 * abs(d) + 40))
+
+    def midi(self, hx, after=90):
+        t0 = self.t
+        self.emit(t0, 'm' + hx)
+        self.t = t0 + after
+
+    def goto_fx(self, s):
+        guard = 0
+        while self.screen != s and guard < 6:
+            self.btn('FX')
+            guard += 1
+        assert self.screen == s
+
+    def goto_edit(self, s):
+        guard = 0
+        while self.screen != s and guard < 4:
+            self.btn('EDIT')
+            guard += 1
+        assert self.screen == s
+
+    def strings(self):
+        return [f"{t}:{a}" for t, a in sorted(self.ev, key=lambda x: x[0])]
+
+
 def build_events():
-    ev = []
+    p = Plan()
+    p.midi(CHORD, after=120)
+    # HOME Perform row 0 (no SEL): Cutoff & Resonance aliases; SEL tap on Perform is a no-op for state.
+    p.enc('e2', 9)
+    p.enc('e3', 7)
+    p.btn('SEL', hold=100, after=90)
+    assert p.sel_state == 0
+    # PM row 4-state SEL cycle with edits in each sub-state (INDEX, PM_SRC, Index Control, Control Depth).
+    p.enc('e0', 1)
+    for k in range(4):
+        if k:
+            p.sel_tap()
+        p.enc('e2', 3 if k != 3 else 12)     # K1 edit in each of the 4 states (discrete sources small step)
+    assert p.sel_state == 3
+    p.enc('e0', 1)                          # Color row resets sel_state -> 0
+    assert p.sel_state == 0
+    # Color row: Color -> PD Source -> PD Amount -> Color; leave on PD Amount edited negative.
+    p.sel_tap()
+    p.enc('e2', 2)
+    p.sel_tap()
+    p.enc('e2', -18)
+    # Level row: Level VALUE -> Source -> Depth (active v3 Level route on op0) -> VALUE.
+    p.enc('e0', 1)
+    p.sel_tap()
+    p.enc('e2', 5)                          # Level source op0 -> L1
+    p.sel_tap()
+    p.enc('e2', 20)                         # Level depth op0 -> +20 %
+    p.sel_tap()
+    assert p.sel_state == 0
 
-    def add(t, action):
-        ev.append((t, action))
+    # EDIT OSC: Ratio, Fine, Level routes + PM row (sources/depths active on operators 0 and 1).
+    p.btn('EDIT')
+    assert p.screen == S_EDIT_OSC and p.row[S_EDIT_OSC] == 0
+    for r in range(4):
+        # row r is current (row advances by +1 at the end of each iteration, wrapping 3->0).
+        p.sel_tap()                         # SOURCE state (PM source for r=3)
+        p.enc('e2', 4)                      # K1 source edit on op0
+        if r < 3:
+            p.sel_tap()                     # DEPTH state
+            p.enc('e3', -20 if r == 1 else 20)  # K2 depth edit on op1
+        else:
+            p.sel_tap()                     # Index Control
+            p.enc('e3', 3)
+            p.sel_tap()                     # Control Depth
+            p.enc('e3', 35)
+        p.enc('e0', 1)                      # next row, resets sel_state -> 0
+    assert p.screen == S_EDIT_OSC and p.row[S_EDIT_OSC] == 0 and p.sel_state == 0
+    p.sel_tap()
+    p.enc('e2', 6)                          # Ratio source op0 -> L2 (10)
+    p.sel_tap()
+    p.enc('e2', 15)                         # Ratio depth op0 -> +15 ST
 
-    # Opening gestures and edits (before the preset change).
-    add(1100, "m" + CHORD)
-    add(1300, "e2:+9")
-    add(1500, "e3:+7")
-    add(1750, "FX")
-    add(1850, "FX^")
-    add(1900, "e0:+1")
-    add(2100, "e2:+8")
-    add(2300, "e3:-7")
-    add(2500, "e4:+7")
-    add(2700, "e5:+8")
-    add(2900, "ENV")
-    add(3000, "ENV^")
-    add(3100, "e0:+2")
-    add(3300, "e2:+10")
+    # EDIT PD section (repeated EDIT inside EDIT family toggles OSC <-> PD).
+    p.goto_edit(S_EDIT_PD)
+    p.sel_tap()                             # PD Source
+    p.enc('e3', 3)                          # PD source op1
+    p.sel_tap()                             # PD Amount
+    p.enc('e3', 30)                         # PD Amount depth op1
+    p.enc('e0', 1)                          # Shape A row (no SEL: tap SEL does nothing)
+    p.btn('SEL', hold=100, after=80)
+    assert p.sel_state == 0
+    p.enc('e2', 2)                          # Shape A op0
+    p.enc('e0', 1)                          # Shape B row
+    p.enc('e3', -1)                         # Shape B op1
 
-    # PRESETS +2: GLASS -> FLINT (mono) -> MIST (poly).  The four-note chord
-    # is released and replayed after the transient mono preset.
-    add(3600, "e6:+2")
-    add(3900, "LFO")
-    add(4000, "LFO^")
-    add(4000, "m" + OFF + CHORD2)
-    add(4100, "e4:+6")
-    add(4400, "HOME")
-    add(4500, "HOME^")
-    add(4600, "e2:-8")
-    add(4800, "GLO")
-    add(4900, "GLO^")
-    add(5000, "e0:+4")          # Play -> Sound -> Bend -> MIDI -> DSP
+    # PRESETS +1 twice: slot 0 GLASS -> slot 1 FLINT (mono) -> slot 2 MIST (poly). Never touch e6 after.
+    p.enc('e6', 1)
+    assert p.slot == 1
+    p.enc('e6', 1)
+    assert p.slot == 2
+    p.midi(OFF + CHORD2, after=150)         # release old chord, replay 4 notes on MIST
 
-    # FX pages: PD then FILTER, all four cutoff links and sources, base knobs.
-    add(6000, "HOME")
-    add(6100, "HOME^")
-    add(6200, "FX")
-    add(6300, "FX^")
-    add(6500, "FX")
-    add(6600, "FX^")
-    add(6700, "e0:+1")
-    add(6900, "e2:+12")
-    add(7100, "e3:-10")
-    add(7300, "e4:+8")
-    add(7500, "e5:-6")
-    add(7700, "e0:+1")
-    add(7900, "e3:+2")
-    add(8100, "e0:+1")
-    add(8300, "e2:+20")
-    add(8500, "e3:+15")
-    add(8700, "e4:+12")
-    add(8900, "e5:+1")
-    add(9100, "e5:+1")
-    add(9300, "HOME")
-    add(9400, "HOME^")
-    add(9500, "e2:+4")
+    # ENV and LFO pages.
+    p.btn('ENV')
+    p.enc('e2', 8)
+    p.enc('e0', 2)
+    p.enc('e3', -6)
+    p.btn('LFO')
+    p.enc('e4', 5)
+    p.enc('e0', 1)
+    p.enc('e5', -4)
+    p.enc('e1', 2)                          # ALGO focus moves
 
-    # ENV, LFO, ALGO and GLO page cycling.
-    add(10000, "ENV")
-    add(10100, "ENV^")
-    add(10200, "e2:+8")
-    add(10400, "e0:+2")
-    add(10600, "e3:-6")
-    add(10800, "HOME")
-    add(10900, "HOME^")
-    add(11000, "e2:+5")
-    add(11500, "LFO")
-    add(11600, "LFO^")
-    add(11700, "e4:+5")
-    add(11900, "e0:+1")
-    add(12100, "e5:-4")
-    add(12300, "HOME")
-    add(12400, "HOME^")
-    add(12500, "e1:+2")
-    add(12700, "e2:-3")
+    # GLO pages sweep (avoid PLAY_MODE on GLO PLAY K1 and SPREAD on GLO SOUND K3):
+    p.btn('GLO')
+    assert p.screen == S_G_PLAY
+    p.enc('e0', 1)                          # -> GLO SOUND
+    assert p.screen == S_G_SOUND
+    p.enc('e2', 1)                          # FILTER_MODEL (forced by bench macro in engine; harmless)
+    p.enc('e0', 1)                          # -> GLO BEND
+    p.enc('e2', 1)                          # BEND target bit toggle
+    p.enc('e0', 1)                          # -> GLO MIDI
+    p.enc('e3', 2)                          # CC2 number edit on X2 (safe; extcc in bank)
+    p.enc('e0', 1)                          # -> GLO DSP (glo_last = 10)
+    assert p.screen == S_G_DSP and p.glo_last == S_G_DSP
+    p.btn('HOME')
 
-    # GLO page sweep: enter remembered DSP, cycle all five pages back to DSP.
-    add(13200, "GLO")
-    add(13300, "GLO^")
-    for t in (13400, 13550, 13700, 13850, 14000):
-        add(t, "e0:+1")
-    add(14200, "HOME")
-    add(14300, "HOME^")
+    # Filter page on MIST (slot 2): base knobs, 4 sources, 4 depths (CUT2_DEPTH edited down < 35),
+    # plus SEL+K fine adjustment on Filter base.
+    p.goto_fx(S_FILTER)
+    p.enc('e2', 4)
+    p.enc('e3', -3)
+    p.sel_tap()
+    assert p.sel_state == 1
+    p.enc('e2', 1)
+    p.enc('e3', -1)
+    p.enc('e4', 2)
+    p.enc('e5', -2)
+    p.sel_tap()
+    assert p.sel_state == 2
+    p.enc('e2', 8)
+    p.enc('e3', -6)                         # CUT2_DEPTH (col 1, K2 = e3) on MIST g[10]: < 35 guaranteed
+    p.enc('e4', 10)
+    p.enc('e5', 5)
+    p.enc('e0', 1)                          # SELECT returns to Filter base (VALUE, sel_state = 0)
+    assert p.sel_state == 0
+    # SEL+K fine adjustment on Filter base: SEL held + fast small K1 turn edits Cutoff without accel.
+    t0 = p.t
+    p.emit(t0, 'SEL'); p.btn_down('SEL')
+    p.t = t0 + 100
+    p.emit(p.t, 'e2:+3')
+    p.focus = 0
+    if p.btn_sel:
+        p.sel_used = True
+    p.t += 160
+    p.emit(p.t, 'SEL^'); p.btn_up('SEL')
+    p.t += 160
+    assert p.sel_state == 0
 
-    # EDIT pages, FX PD, ENV, LFO, more GLO and filter gestures.
-    add(14800, "EDIT")
-    add(14900, "EDIT^")
-    add(15000, "e0:+4")
-    add(15200, "e2:+3")
-    add(15400, "e0:+1")
-    add(15600, "e2:+2")
-    add(15800, "HOME")
-    add(15900, "HOME^")
-    add(16000, "e2:+6")
-    add(16400, "FX")
-    add(16500, "FX^")
-    add(16700, "FX")
-    add(16800, "FX^")
-    add(17000, "e0:+1")
-    add(17200, "e2:+4")
-    add(17400, "e3:-3")
-    add(17600, "e0:+1")
-    add(17800, "e4:+2")
-    add(18000, "HOME")
-    add(18100, "HOME^")
-    add(18200, "e2:-5")
-    add(18600, "ENV")
-    add(18700, "ENV^")
-    add(18800, "e0:+2")
-    add(19000, "e3:+4")
-    add(19200, "e0:+1")
-    add(19400, "e5:-2")
-    add(19600, "HOME")
-    add(19700, "HOME^")
-    add(19800, "e1:-2")
-    add(20000, "e2:+3")
-    add(20400, "HOME")
-    add(20500, "HOME^")
-    add(20600, "GLO")
-    add(20700, "GLO^")
-    for t in (20850, 21000, 21150, 21300, 21450):
-        add(t, "e0:+1")
-    add(21700, "HOME")
-    add(21800, "HOME^")
-    add(21900, "e2:+4")
-    add(22400, "LFO")
-    add(22500, "LFO^")
-    add(22600, "e4:+4")
-    add(22800, "e1:+1")
-    add(22900, "e2:-2")
-    add(23100, "HOME")
-    add(23200, "HOME^")
-    add(23300, "e2:+2")
-    add(23800, "FX")
-    add(23900, "FX^")
-    add(24000, "e0:+1")
-    add(24200, "e2:+5")
-    add(24400, "e3:-4")
-    add(24600, "HOME")
-    add(24700, "HOME^")
-    add(24800, "e2:+3")
+    # Chorus and Plate sections (all 4 params on each, ALGO focus changes, mix edits).
+    p.goto_fx(S_FX_CHORUS)
+    for e, d in (('e2', 6), ('e3', -5), ('e4', 7), ('e5', 9)):
+        p.enc(e, d)
+    p.enc('e1', 1)
+    p.goto_fx(S_FX_PLATE)
+    for e, d in (('e2', 5), ('e3', 6), ('e4', -4), ('e5', 8)):
+        p.enc(e, d)
+    p.btn('HOME')
 
-    # Final screen gestures after the last steal burst.
-    add(25100, "EDIT")
-    add(25200, "EDIT^")
-    add(25300, "e0:+2")
-    add(25400, "e2:+2")
-    add(25600, "HOME")
-    add(25700, "HOME^")
-    add(26200, "GLO")
-    add(26300, "GLO^")
-    add(26800, "HOME")
-    add(26900, "HOME^")
-    add(27000, "ENV")
-    add(27100, "ENV^")
-    add(27200, "e0:+2")
-    add(27300, "e2:+5")
-    add(27500, "LFO")
-    add(27600, "LFO^")
-    add(27700, "e4:-4")
-    add(27900, "EDIT")
-    add(28000, "EDIT^")
-    add(28100, "e0:+1")
-    add(28200, "e2:+3")
-    add(28400, "HOME")
-    add(28500, "HOME^")
-    add(28600, "e2:+5")
-    add(28900, "GLO")           # remembered GLO page is DSP
-    add(29000, "GLO^")
+    # Last MIDI/background stress bursts placed BEFORE final quiet settle window:
+    # Schedule deterministic background bursts and CC/bend early enough to finish before final chord.
+    t = p.t
+    # Final focused edits on slot 2 (MIST):
+    # 1) Filter CUT2_DEPTH second downward nudge via Filter depths (still < 35 and non-clamped check).
+    p.goto_fx(S_FILTER)
+    p.sel_tap()
+    p.sel_tap()
+    p.enc('e3', -3)
+    p.btn('HOME')
 
-    # Voice stealing bursts: release chord, six note-ons (two steals), release
-    # all, then restore the four-note chord.
-    for t in (7000, 13000, 19000, 25000):
-        add(t, "m" + OFF + BURST6)
-        add(t + 600, "m" + ALL_OFF)
-        add(t + 700, "m" + CHORD2)
+    # 2) Final HOME PM Amount VALUE edit on MIST (K1 INDEX[0] from 12 upward -> mist_index > 12).
+    # HOME puts row[0]=0; e0:+1 moves to PM Amount row (row 1) VALUE (INDEX) state.
+    p.enc('e0', 1)
+    assert p.screen == S_HOME and p.row[S_HOME] == 1 and p.sel_state == 0
+    p.enc('e2', 5)                          # MIST INDEX[0] > 12
 
-    # CC1 (X1) and 14-bit pitch bend across the run; final states are probed.
-    cc_times = [1600, 2800, 4200, 5600, 6800, 8200, 9800, 11400, 13400,
-                15200, 16800, 18600, 20400, 22200, 24000, 26200, 27800, 29400]
-    for i, t in enumerate(cc_times):
-        v = 127 if i == len(cc_times) - 1 else CC_VALUES[i % len(CC_VALUES)]
-        add(t, f"mB001{v:02X}")
-    bend_times = [1800, 3200, 4600, 6000, 7600, 9000, 10800, 12400, 14000,
-                  15800, 17400, 19200, 21000, 22800, 24600, 26400, 28000, 29500]
-    bend = ["E07F7F", "E00000", "E00040"]
-    for i, t in enumerate(bend_times):
-        add(t, "m" + (bend[0] if i == len(bend_times) - 1 else bend[i % 3]))
+    # 3) Return to GLO DSP via GLO recall: first ensure glo_last is still S_G_DSP (10) — untouched since above.
+    assert p.glo_last == S_G_DSP
+    p.btn('GLO')
+    assert p.screen == S_G_DSP and p.glo_last == S_G_DSP
 
-    ev.sort(key=lambda x: x[0])
-    return [f"{t}:{a}" for t, a in ev]
+    # Now schedule MIDI bursts/CC/bend AFTER all UI knob publishes, finishing >= 2.5 s before 30 s:
+    t_end_ui = p.t
+    burst_t0 = max(t_end_ui + 200, 21000)
+    for k, tb in enumerate((burst_t0, burst_t0 + 1400, burst_t0 + 2800)):
+        p.at(tb, 'm' + OFF + BURST6)
+        p.at(tb + 500, 'm' + ALL_OFF)
+        p.at(tb + 650, 'm' + CHORD2)        # last action leaves exactly 4 notes held
+    # CC1 and pitch bend during settle window (CC/bend do not call engine_set/publish):
+    t_last_chord = burst_t0 + 2800 + 650
+    for i, dt in enumerate((300, 600, 950, 1300)):
+        p.at(t_last_chord + dt, f"mB001{(127 if i == 3 else CC_VALUES[i]):02X}")
+        p.at(t_last_chord + dt + 90, "m" + ("E07F7F" if i == 3 else "E00040"))
+    assert t_last_chord + 1500 < 29800, f"timeline overflow: {t_last_chord}"
+    return p.strings()
 
 
 events = build_events()
@@ -291,17 +425,18 @@ def build_and_run(model, value):
                       maxISR_pct=round(word("fm1b_dbg", 8) * 0.0441 / 128 * 100, 2),
                       peak=peak, cpu2=tag)
         # RAM probes (offsets follow the structs in app.c / engine.c / engine.h):
-        # pr_ui screen 0, slot 14*4, dirty 15*4, glo_last 20*4;
-        # bank slot 2 at 4 + 2*97, g[] at +76, INDEX at +0, CUT2_DEPTH at +10;
+        # pr_ui screen 0, slot 64 (16*4), dirty 68 (17*4), glo_last 88 (22*4);
+        # BankV3 slot 2 at 16 + 2*137 = 290 (GroupObj.h 16 B + 2 PatchV3 of 137 B),
+        # g[] at +76, INDEX at +0, CUT2_DEPTH at +10;
         # syn x 500, bend 516, pmmodsrc 416, pmmod 432, f_tsrc 664,
-        # f_tdepth 680, f_cutoff/res/drive 696, f_src 708, f_depth 724,
+        # f_tdepth 680, f_cutoff (smoothed current cutoff)/f_res/f_drive 696, f_src 708, f_depth 724,
         # spread_t 740, play_mode 744.
-        patch = 4 + 2 * 97
+        patch = 16 + 2 * 137
         checks = {
-            "slot": i32("pr_ui", 14 * 4),
-            "dirty": i32("pr_ui", 15 * 4),
+            "slot": i32("pr_ui", 64),
+            "dirty": i32("pr_ui", 68),
             "screen": i32("pr_ui", 0),
-            "glo_last": i32("pr_ui", 20 * 4),
+            "glo_last": i32("pr_ui", 88),
             "mist_index": i8("bank", patch),
             "mist_cut2_depth": i8("bank", patch + 76 + 10),
             "x1": round(f32("syn", 500), 3),

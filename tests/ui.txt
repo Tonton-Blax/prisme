@@ -1,408 +1,609 @@
-# Lot 5: embedded English panel, gestures, pages, LEDs and announcements.
+# PRISME 03 lot 12: English 240x240 panel, Perform HOME, EDIT OSC/PD, FX Filter/Chorus/Plate,
+# SEL value/source/depth (PM 4 states, Color PD Source + PD Amount), borrow & recall.
 wait 700
+flash_dump out:clean_factory_host.bin
 expect page 0
 expect row 0
 expect focus 0
-expect param 0
-expect value 32
-expect cell0 32
+expect param 102
+expect value 86
+expect cell0 86
+expect cell1 18
+expect cell2 0
+expect cell3 0
 expect led_home 1
 expect led_sel 0
-expect dim_sel 1
-shot home.png
-# Signed values stop at zero, then go negative.
-spin K1 -100
-wait 70
-expect value 0
-spin K1 -100
-wait 70
-expect value -100
+expect dim_sel 0
+expect selstates 0
+shot home_perform.png
+# Perform sans SEL.
+tap SEL
 wait 30
-shot home_negative.png
-spin K1 200
-wait 70
-expect value 0
-# PM Amount is the same cell on HOME and EDIT (alias).
-spin K1 2
-wait 70
-expect value 2
-tap EDIT
-wait 20
-expect page 1
-expect row 0
-spin SELECT 4
-wait 20
-expect row 4
-expect param 0
-expect value 2
-spin K1 1
-wait 70
-expect value 3
-tap HOME
-wait 20
-expect page 0
-expect row 0
-expect param 0
-expect value 3
-# SEL tap locks the source; SEL held during rotation is temporary.
-tap SEL
-wait 20
-expect source 1
-expect param 1
-expect value 2
-expect led_sel 1
-tap EDIT
-wait 20
+expect selstate 0
 expect source 0
-tap HOME
-wait 20
-tap SEL
-wait 20
-expect source 1
-expect param 1
-spin K1 1
-wait 70
-expect value 3
-tap SEL
-wait 20
-expect source 0
-expect param 0
-expect value 3
+expect param 102
+expect value 86
+expect led_sel 0
 press SEL
-turn K1 -1
-expect param 1
-expect value 2
+turn K1 1
 release SEL
+wait 30
+expect selstate 0
+expect param 102
+expect value 87
+expect dirty 1
+# ALGORITHM focus across Perform columns.
+turn ALGO 1
 wait 20
-expect source 0
-expect param 0
-expect value 3
-# EDIT sources: PM Source includes OSC1..OSC4 and X1..X4 with CC at focus.
-setcc 4 119
+expect focus 1
+expect param 103
+expect value 18
+turn ALGO 1
 wait 20
-tap EDIT
+expect focus 2
+expect param 243
+expect value 0
+turn ALGO 1
 wait 20
+expect focus 3
+expect param 247
+expect value 0
+turn ALGO -3
+wait 20
+expect focus 0
+# HOME SELECT order Perform -> PM Amount -> Color -> Level -> Perform -> Level.
 spin SELECT -1
 wait 20
 expect row 3
-expect param 1
-expect value 2
-turn K1 3 22
-wait 70
-expect value 5
-spin K1 13
-wait 70
-expect value 18
-wait 30
-shot edit_source_cc119.png
-# GLASS starts with PM Mod VEL 100. PM Mod skips oscillators: VEL -> KEY ->
-# ... X4, then OFF -> E1 through SEL+K.
-spin SELECT 2
-wait 20
-expect row 5
-expect param 18
-expect value 100
-press SEL
-spin K1 1
-wait 70
-expect param 17
-expect value 14
-release SEL
-wait 20
-expect source 0
-expect param 18
-expect value 100
-tap SEL
-wait 20
-expect source 1
-expect param 17
-expect value 14
-spin K1 4
-wait 70
-expect value 18
-spin K1 -100
-wait 70
-expect value 0
-spin K1 1
-wait 70
-expect value 5
-wait 30
-shot edit_pmmod_cc119.png
-tap SEL
-wait 20
-expect source 0
-expect param 18
-
-# ---- HOME Color = PD Source shortcut, legend PD; SEL held = fine; PD A/B marker ----
-reboot
-wait 300
-tap HOME
-wait 20
-spin SELECT 1
-wait 20
-expect row 1
-expect param 2
-expect value 9
+expect selstate 0
+expect param 7
+expect value 76
+expect selstates 3
 expect dim_sel 1
-tap SEL
-wait 20
-expect source 1
-expect param 4
-expect value 6
-expect led_sel 1
-spin K1 1
-wait 70
-expect value 7
-wait 30
-shot home_color_pd.png
-tap SEL
-wait 20
-expect source 0
-expect param 2
-expect value 9
-expect led_sel 0
-press SEL
-spin K1 -1
-wait 70
-expect param 4
-expect value 6
-release SEL
-wait 20
-expect source 0
-expect param 2
-expect value 9
-# SEL held suspends acceleration for continuous settings (EDIT Fine).
-tap EDIT
-wait 20
-expect page 1
 spin SELECT 1
-wait 20
-expect row 1
-expect param 9
-expect value 0
-wait 80
-turn K1 3 22
-wait 70
-expect value 11
-wait 80
-press SEL
-turn K1 3 22
-expect param 9
-expect value 14
-release SEL
-wait 20
-expect source 0
-expect param 9
-expect value 14
-# PD distinct shapes show the A/B F/2 marker.
-tap FX
-wait 20
-expect page 2
-expect row 0
-spin SELECT 4
-wait 20
-expect row 4
-expect param 6
-spin K1 -4
-wait 70
-expect value 1
-wait 30
-shot pd_ab.png
-spin SELECT -4
-wait 20
-expect row 0
-wait 30
-shot pd_ab_shortcut.png
-
-# ---- FX: PD existing routing, FILTER, bypass and four links ----
-reboot
-wait 300
-setcc 4 119
-wait 20
-tap FX
-wait 20
-expect page 2
-expect row 0
-expect param 2
-expect value 9
-wait 30
-shot pd.png
-press SEL
-spin K1 1
-wait 70
-expect param 4
-expect value 7
-release SEL
-wait 20
-expect source 0
-expect param 2
-expect value 9
-press SEL
-spin K1 100
-wait 70
-expect value 12
-release SEL
-wait 20
-expect source 0
-expect param 2
-spin SELECT 1
-wait 20
-expect row 1
-expect param 3
-expect value 0
-spin K1 -5
-wait 70
-expect value -5
-wait 30
-shot pd_negative.png
-spin K1 10
-wait 70
-expect value 0
-# FX toggles when already on PD/FILTER, recalls last section otherwise.
-tap FX
-wait 20
-expect page 3
-expect fxlast 1
-spin SELECT 1
-wait 20
-expect row 1
-tap HOME
-wait 20
-expect page 0
-tap FX
-wait 20
-expect page 3
-expect row 1
-tap FX
-wait 20
-expect page 2
-expect row 1
-tap EDIT
-wait 20
-tap FX
-wait 20
-expect page 2
-expect row 1
-tap FX
-wait 20
-expect page 3
-expect row 1
-tap HOME
-wait 20
-tap FX
-wait 20
-expect page 3
-expect row 1
-# FILTER Filter row: Cutoff / Res / Drive / On-Off.
-spin SELECT -1
 wait 20
 expect row 0
 expect param 102
-expect value 86
-spin K1 -100
-wait 70
-expect cell0 0
-spin K1 100
-wait 70
-expect cell0 100
-spin K2 100
-wait 70
-expect cell1 100
-spin K3 50
-wait 70
-expect cell2 50
-spin K4 1
-wait 70
-expect cell3 1
-expect dirty 1
-wait 30
-shot filter_max.png
-spin K1 -50
-wait 70
-expect cell0 50
-spin K2 -50
-wait 70
-expect cell1 50
-spin K3 -20
-wait 70
-expect cell2 30
-turn ALGO -2
-wait 20
-expect focus 0
-wait 30
-shot filter_active.png
-turn ALGO 3
-wait 20
-expect focus 3
-spin K4 -1
-wait 70
-expect cell3 0
-wait 30
-shot filter_bypass.png
-spin K4 1
-wait 70
-expect cell3 1
-# Cutoff Mod: four links, source + signed depth together; Mod Source without SEL.
 spin SELECT 1
 wait 20
 expect row 1
-turn ALGO 2
+expect param 0
+expect value 32
+expect cell0 32
+expect cell1 0
+expect cell2 18
+expect cell3 0
+expect selstates 4
+expect dim_sel 1
+shot home_pm_value.png
+# PM Amount 4-state SEL cycle: PM Amount -> PM Source -> Index Control -> Control Depth -> PM Amount.
+tap SEL
 wait 20
-expect focus 1
-press SEL
-spin K2 1
-wait 70
-expect param 106
-expect value 5
-release SEL
+expect selstate 1
+expect source 1
+expect led_sel 1
+expect param 1
+expect value 2
+shot home_pm_source.png
+tap SEL
 wait 20
+expect selstate 2
+expect param 17
+expect value 13
+shot home_pm_index_control.png
+tap SEL
+wait 20
+expect selstate 3
+expect param 18
+expect value 100
+shot home_pm_control_depth.png
+tap SEL
+wait 20
+expect selstate 0
 expect source 0
-spin K2 50
-wait 70
-expect param 110
-expect value 50
-expect cell1 50
+expect led_sel 0
+expect param 0
+expect value 32
+# Row change via SELECT returns to VALUE (sub-state exits).
+tap SEL
+tap SEL
+wait 20
+expect selstate 2
 spin SELECT 1
 wait 20
 expect row 2
-expect cell0 14
-expect cell1 5
-expect cell2 0
+expect selstate 0
+expect source 0
+# Color -> PD Source (historical catalogue 0..12) -> PD Amount (signed historical DEPTH) -> Color.
+expect selstates 3
+expect param 2
+expect value 9
+expect cell0 9
+expect cell1 0
+expect cell2 12
 expect cell3 0
-spin K1 14
-wait 70
-expect cell0 18
-spin K4 10
-wait 70
-expect cell3 14
+tap SEL
+wait 20
+expect selstate 1
+expect param 4
+expect value 6
+tap SEL
+wait 20
+expect selstate 2
+expect param 3
+expect value 0
+turn K1 -40
+expect value -40
+turn K1 -10
+expect value -50
+turn K1 -80
+expect value -100
+turn K1 100
+expect value 0
+turn K1 50
+expect value 50
+turn K1 -100
+expect value -50
+turn K1 130
+expect value 80
+wait 80
+spin K1 -200
+wait 80
+expect value 0
+turn K1 -25
+expect value -25
+
+shot home_color_pdamt.png
+tap SEL
+wait 20
+expect selstate 0
+expect param 2
+expect value 9
+# HOME Level v3 route states.
+spin SELECT 1
+wait 20
+expect row 3
+expect param 7
+expect value 76
+tap SEL
+wait 20
+expect selstate 1
+expect param 252
+expect value 0
+turn K1 1
+expect value 5
+turn K1 30
+expect value 18
+turn K1 -30
+expect value 0
+shot home_level_src_off.png
+tap SEL
+wait 20
+expect selstate 2
+expect param 262
+expect value 0
+turn K1 15
+expect value 15
+tap SEL
+tap SEL
+wait 20
+expect selstate 1
+expect param 252
+expect value 0
+turn K1 1
+expect value 5
+turn K1 -1
+expect value 0
+tap SEL
+wait 20
+expect selstate 2
+expect param 262
+expect value 15
+# --- EDIT family: first access OSC, alternates OSC/PD, recalls section & row on return ---
+reboot
+wait 300
+tap EDIT
+wait 20
+expect page 1
+expect editlast 0
+expect row 0
+expect param 8
+expect cell0 3
+expect selstates 3
+shot edit_osc_ratio.png
+tap SEL
+wait 20
+expect selstate 1
+expect param 250
+expect value 0
+tap SEL
+wait 20
+expect selstate 2
+expect param 260
+expect value 0
+turn K1 24
+expect value 24
+turn K1 10
+expect value 24
+turn K1 -24
+expect value 0
+turn K1 -24
+expect value -24
+turn K1 -20
+expect value -24
+turn K1 24
+expect value 0
+turn K1 12
+expect value 12
+shot edit_ratio_depth12.png
+tap SEL
+wait 20
+expect selstate 0
+expect param 8
+expect value 3
+# Fine row (row 1): Ratio/Fine/Level route depth parameter codes.
+spin SELECT 1
+wait 20
+expect row 1
+expect param 9
+expect value 0
+tap SEL
+tap SEL
+wait 20
+expect selstate 2
+expect param 261
+expect value 0
+turn K1 35
+expect value 35
+tap SEL
+wait 20
+expect selstate 0
+spin SELECT 1
+wait 20
+expect row 2
+expect param 7
+expect value 76
+tap SEL
+wait 20
+expect selstate 1
+expect param 252
+expect value 0
+tap SEL
+wait 20
+expect selstate 2
+expect param 262
+expect value 0
+turn K1 -18
+expect value -18
+# EDIT button toggles to EDIT PD; Color 3 states & A/B F/2 marker; section recall on return.
+tap EDIT
+wait 20
+expect page 2
+expect editlast 1
+expect row 0
+expect param 2
+expect value 9
+expect cell0 9
+expect cell1 0
+expect cell2 12
+expect cell3 0
+tap SEL
+wait 20
+expect selstate 1
+expect param 4
+expect value 6
+turn K1 1
+expect value 7
+tap SEL
+wait 20
+expect selstate 2
+expect param 3
+expect value 0
+turn K1 -30
+expect value -30
+spin SELECT 1
+wait 20
+expect row 1
+expect selstate 0
+expect param 5
+expect value 0
+expect selstates 0
+expect dim_sel 0
+tap SEL
+wait 20
+expect selstate 0
+expect param 5
+spin SELECT 1
+wait 20
+expect row 2
+expect param 6
+expect value 5
+fbdump pd_same_shapes.bin
+turn K1 -4
+expect value 1
+fbdump pd_distinct_shapes.bin
 spin SELECT -1
 wait 20
 expect row 1
-spin K1 100
-wait 70
-expect cell0 100
-spin K2 -100
-wait 70
-expect cell1 0
-spin K2 -50
-wait 70
-expect cell1 -50
-spin K3 75
-wait 70
-expect cell2 75
-spin K4 60
-wait 70
-expect cell3 60
-turn ALGO 1
+turn K1 1
+expect value 1
+fbdump pd_equal_shapes.bin
+# HOME <-> EDIT Color exact alias (PD Source 7, PD Amount -30, Color 9) and Level route depth (-18) alias.
+tap HOME
 wait 20
-expect focus 0
-wait 30
-shot filter_cutmod.png
-spin SELECT 1
+expect page 0
+expect row 0
+spin SELECT 2
 wait 20
 expect row 2
+expect param 2
+expect value 9
+tap SEL
+wait 20
+expect param 4
+expect value 7
+tap SEL
+wait 20
+expect param 3
+expect value -30
+spin SELECT 1
+wait 20
+expect selstate 0
+expect row 3
+tap SEL
+tap SEL
+wait 20
+expect selstate 2
+expect param 262
+expect value -18
+# HOME Level source alias edit then EDIT OSC Level source cell matches.
+spin SELECT -1
+spin SELECT 1
+wait 20
+expect row 3
+expect selstate 0
+press SEL
+spin K1 11
+wait 40
+release SEL
 wait 30
-shot filter_modsrc.png
+expect selstate 0
+expect source 0
+expect param 7
+expect value 76
+tap SEL
+wait 20
+expect selstate 1
+expect param 252
+expect value 15
+# On EDIT OSC Level SOURCE state cell0 must also be 15.
+tap EDIT
+wait 20
+expect page 2
+expect editlast 1
+tap EDIT
+wait 20
+expect page 1
+expect editlast 0
+expect row 2
+tap SEL
+wait 20
+expect selstate 1
+expect param 252
+expect cell0 15
+expect value 15
+
+# EDIT recall: from EDIT OSC leave to HOME and tap EDIT -> recalls OSC and remembers row 2.
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect editlast 0
+expect row 2
+
+# Ratio mdepth 12 kept in OFF: go Ratio row (row 0) and check SOURCE OFF and DEPTH 12.
+spin SELECT -2
+wait 20
+expect row 0
+expect selstate 0
+tap SEL
+wait 20
+expect selstate 1
+expect param 250
+expect value 0
+tap SEL
+wait 20
+expect selstate 2
+expect param 260
+expect value 12
+
+# --- FX family: Filter / Chorus / Plate, section recall, Filter 3 SEL states ---
+reboot
+wait 300
+tap FX
+wait 20
+expect page 3
+expect fxlast 0
+expect row 0
+expect selstate 0
+expect param 102
+expect value 86
+expect cell0 86
+expect cell1 18
+expect cell2 0
+expect cell3 1
+shot fx_filter_base.png
+tap SEL
+wait 20
+expect selstate 1
+expect param 105
+expect value 14
+turn K1 -1
+expect value 13
+turn K1 -20
+expect value 0
+turn K1 1
+expect value 5
+turn ALGO 1
+wait 20
+expect focus 1
+expect selstate 1
+expect param 106
+expect cell1 0
+tap SEL
+wait 20
+expect selstate 2
+expect param 110
+expect cell0 50
+expect cell1 0
+turn K2 10
+expect focus 1
+expect param 110
+expect cell1 10
+expect value 10
+expect snapshot 1
+wait 30
+expect snapshot 1
+shot fx_filter_depths.png
+tap SEL
+wait 20
+expect selstate 0
+expect param 103
+expect value 18
+press SEL
+turn K1 3 22
+release SEL
+wait 20
+expect selstate 0
+expect cell0 89
+tap SEL
+tap SEL
+wait 20
+expect selstate 2
+spin SELECT 1
+wait 20
+expect selstate 0
+expect row 0
+# Repeated FX cycles Filter -> Chorus -> Plate -> Filter; return recalls last FX section.
+tap FX
+wait 20
+expect page 11
+expect fxlast 1
+expect row 0
+expect selstate 0
+expect param 240
+expect value 20
+expect cell0 20
+expect cell1 25
+expect cell2 50
+expect cell3 0
+turn K4 15
+expect param 243
+expect value 15
+expect cell3 15
+expect dirty 1
+wait 40
+expect synced 1
+expect snapshot 1
+shot fx_chorus.png
+tap FX
+wait 20
+expect page 12
+expect fxlast 2
+expect param 247
+expect value 0
+expect cell0 50
+expect cell1 40
+expect cell2 50
+expect cell3 0
+turn K4 12
+expect cell3 12
+shot fx_plate.png
+tap FX
+wait 20
+expect page 3
+expect fxlast 0
+tap FX
+tap FX
+wait 20
+expect page 12
+expect fxlast 2
+tap HOME
+wait 20
+expect page 0
+expect row 0
+expect cell2 15
+expect cell3 12
+turn K3 5
+expect focus 2
+expect cell2 20
+expect value 20
+tap FX
+wait 20
+expect page 12
+expect fxlast 2
+tap FX
+wait 20
+expect page 3
+expect fxlast 0
+tap FX
+wait 20
+expect page 11
+expect fxlast 1
+expect cell3 20
+tap GLO
+wait 20
+tap FX
+wait 20
+expect page 11
+expect fxlast 1
+# Route + FX v3 field SAVE and reboot persistence (into PatchV3 group objects):
+tap HOME
+spin SELECT 3
+wait 20
+expect row 3
+expect selstate 0
+tap SEL
+tap SEL
+wait 20
+expect selstate 2
+expect param 262
+expect value 0
+turn K1 33
+expect value 33
+spin SELECT -2
+wait 20
+expect row 1
+expect selstate 0
+turn K1 4
+expect value 36
+tap SAVE
+wait 50
+expect dirty 0
+expect store_writes 9
+reboot
+wait 600
+expect row 0
+expect cell2 20
+expect cell3 12
+spin SELECT 3
+tap SEL
+tap SEL
+wait 20
+expect param 262
+expect value 33
+spin SELECT -2
+tap SEL
+wait 20
+expect param 1
+expect value 2
+tap SEL
+tap SEL
+tap SEL
+wait 20
+expect selstate 0
+expect value 36
 
 # ---- ENV/LFO and GLO pages: five SELECT lines, contextual disabling ----
 reboot
@@ -567,9 +768,7 @@ expect cell0 1
 expect cell1 2
 expect cell2 100
 expect cell3 48
-# FILTER keeps the Ladder model, cutoff in kHz and the four-pole response.
-tap FX
-wait 20
+# FILTER keeps the Ladder model, cutoff in kHz and the four-pole response (first FX access = Filter).
 tap FX
 wait 20
 expect page 3
@@ -815,70 +1014,76 @@ turn K3 1
 wait 70
 said GLASS GLO SOUND Spread 0 % POLY ONLY
 
-# ---- English announcements and LEDs ----
+flash_load out:clean_factory_host.bin
 reboot
 wait 700
+
+
+
 listen
 where
-said GLASS HOME PM Amount OSC1 +32 %
+wait 40
+said 001 GLASS HOME Cutoff 7.90 kHz
 said_none
+spin SELECT 1
+wait 40
+said 001 GLASS HOME PM Amount OSC1 +32 %
+tap SEL
+wait 40
+said 001 GLASS HOME PM Source OSC1 OSC2
+tap SEL
+wait 40
+said 001 GLASS HOME Index Control OSC1 VEL
+tap SEL
+wait 40
+said Control Depth
+tap HOME
+wait 20
 tap EDIT
 wait 40
-said GLASS EDIT Ratio OSC1 1.00 x
-tap FX
+said 001 GLASS EDIT OSC Ratio OSC1
+tap EDIT
 wait 40
-said GLASS FX PD Color OSC1 9 %
+said 001 GLASS EDIT PD Color OSC1 9 %
 tap SEL
-wait 20
-expect source 1
+wait 30
+expect selstate 1
 expect led_sel 1
-said GLASS FX PD PD Source OSC1 E2 LOCKED
-tap SEL
-wait 20
-expect source 0
-expect led_sel 0
+expect dim_sel 1
+said PD Source
 press SEL
 turn K1 1
 expect param 4
-expect value 7
 release SEL
-wait 20
-expect source 0
-expect param 2
-expect value 9
-tap EDIT
-wait 20
-spin SELECT 3
-wait 20
-expect row 3
-expect dim_sel 0
+wait 30
+expect selstate 1
+expect param 4
+turn SELECT 1
+wait 30
+expect selstate 0
+expect led_sel 0
 expect led_edit 1
 expect led_fx 0
-spin SELECT 1
-wait 20
-expect row 4
-expect dim_sel 1
 tap ENV
 wait 40
-said GLASS ENV Attack E1 2 ms
+said Attack
 tap LFO
 wait 40
-said GLASS LFO Rate L1 0.68 Hz
+said Rate
 tap GLO
 wait 40
-said GLASS GLO PLAY Mode POLY
-turn ALGO 3
-wait 40
-said GLASS GLO PLAY Glide OFF MONO ONLY
-turn ALGO 1
-wait 40
-said GLASS GLO PLAY Mode POLY
+said Mode
 tap FX
 wait 40
-said GLASS FX PD Color OSC1 9 %
+said FX FILTER
+expect led_fx 1
+expect led_edit 0
 tap FX
 wait 40
-said GLASS FX FILTER Cutoff 7.90 kHz
+said FX CHORUS
+tap FX
+wait 40
+said FX PLATE
 tap SAVE
 wait 40
 said BANK SAVED

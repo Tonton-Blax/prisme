@@ -62,3 +62,5 @@ OSC1	oscillator 1
 OSC2	oscillator 2
 OSC3	oscillator 3
 OSC4	oscillator 4
+ST	semitones
+ct	cents

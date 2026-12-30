@@ -1,6 +1,23 @@
-# Lot 1: v1 migration, v2 save/reload, bank CC, failure and no automatic writes.
-wait 200
-expect bankver 1347572482
+# Lot 11: v3 native bank (137 B presets, 52 B manifest, 2 208 B group objects),
+# v1/v2 RAM migration without implicit write, explicit SAVE, CC persistence,
+# partial-SAVE failures and retry. All assertions run on production prisme_host.
+
+# --- 1. Factory boot: 001 GLASS default, sizes and zero flash ops ---
+wait 800
+spin SELECT 1
+wait 20
+expect bankver 1347572483
+expect patch3size 137
+expect groupobjsize 2208
+expect bank3size 17780
+expect loadkind 0
+expect preset 1
+expect slot 0
+expect value 32
+expect name0 71
+expect migrated 0
+expect dirty 0
+expect degraded 0
 expect cc1 1
 expect cc2 2
 expect cc3 11
@@ -8,78 +25,124 @@ expect cc4 64
 expect store_tries 0
 expect store_writes 0
 expect synced 1
-# Power on with a fully modified v1 bank: all four sounds survive, no write.
+
+# Corrupt v2 domain and oversized v2 rejected to clean factory defaults, 0 writes.
+flash_load out:badflash.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 0
+expect bankver 1347572483
+expect store_tries 0
+expect store_writes 0
+expect value 32
+expect name0 71
+expect cc1 1
+expect dirty 0
+expect migrated 0
+flash_load out:longflash.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 0
+expect store_tries 0
+expect store_writes 0
+expect value 32
+expect cc4 64
+expect dirty 0
+
+# --- 2. v1 migration in RAM: 001-004 preserved, 005-128 INIT, slot 128 reachable, 0 writes ---
 flash_load out:v1flash.bin
 reboot
 wait 300
-expect bankver 1347572482
+spin SELECT 1
+wait 20
+expect loadkind 2
+expect bankver 1347572483
 expect store_tries 0
 expect store_writes 0
-expect synced 1
+expect migrated 1
+expect dirty 0
+expect degraded 0
 expect value -95
+expect name0 71
 turn PRESET 1
+expect preset 2
 expect value -24
+expect name0 70
 turn PRESET 1
+expect preset 3
 expect value 47
+expect name0 77
 turn PRESET 1
+expect preset 4
 expect value -83
+expect name0 83
+# Slot 5 (index 4) is INIT (INDEX[0] = 0, initial 'I' = 73).
 turn PRESET 1
+expect preset 5
+expect slot 4
+expect value 0
+expect name0 73
+expect dirty 0
+# Navigate around the bank to preset 128 (index 127) and wrap back to 001.
+turn PRESET -5
+expect slot 127
+expect preset 128
+expect value 0
+expect name0 73
+expect dirty 0
+turn PRESET 1
+expect slot 0
+expect preset 1
 expect value -95
-# First explicit SAVE of the untouched migrated bank writes v2.
+expect store_tries 0
+expect store_writes 0
+
+# First explicit SAVE of untouched migrated bank writes 8 groups + manifest = 9 objects.
 tap SAVE
 wait 40
-expect store_tries 1
-expect store_writes 1
+expect store_tries 9
+expect store_writes 9
 expect dirty 0
+expect migrated 0
+expect saves_ok 1
+expect saves_fail 0
+expect active_set 1
 reboot
 wait 300
-expect store_tries 1
-expect store_writes 1
+spin SELECT 1
+wait 20
+expect store_tries 9
+expect store_writes 9
+expect loadkind 3
+expect degraded 0
+expect dirty 0
+expect migrated 0
+expect active_set 1
 expect value -95
 expect cc1 1
 expect cc2 2
 expect cc3 11
 expect cc4 64
-# A repeated SAVE without any modification writes nothing.
-tap SAVE
-wait 40
-expect store_tries 1
-expect store_writes 1
-expect dirty 0
-# Failed first SAVE of a migrated bank: retry after reboot still writes v2.
-flash_load out:v1flash.bin
-reboot
-wait 300
-expect store_tries 1
-expect store_writes 1
+turn PRESET 4
+expect preset 5
+expect value 0
+turn PRESET -4
+expect preset 1
 expect value -95
-flash_fail 1
+
+# Repeated SAVE without modification writes nothing.
 tap SAVE
 wait 40
-expect store_tries 2
-expect store_writes 1
+expect store_tries 9
+expect store_writes 9
 expect dirty 0
-flash_fail 0
-reboot
-wait 300
-expect store_tries 2
-expect store_writes 1
-expect value -95
-tap SAVE
-wait 40
-expect store_tries 3
-expect store_writes 2
-expect dirty 0
-reboot
-wait 300
-expect store_tries 3
-expect store_writes 2
-expect value -95
-tap SAVE
-wait 40
-expect store_tries 3
-expect store_writes 2
-# v2 saves the four sounds and the four CCs together.
+
+# CC edit saves bank-wide CCs in manifest. After boot, inactive set flash_gen is unknown,
+# so the first in-session CC-only SAVE writes all 8 inactive-set groups + manifest (9 saves).
 setcc 2 74
 wait 40
 expect cc2 74
@@ -88,74 +151,328 @@ expect synced 1
 expect snapshot 1
 tap SAVE
 wait 40
-expect store_tries 4
-expect store_writes 3
+expect store_tries 18
+expect store_writes 18
+expect dirty 0
+# Now both sets have known matching group tags in RAM: pure CC-only edit writes ONLY manifest (1 save).
+setcc 2 75
+wait 40
+expect cc2 75
+tap SAVE
+wait 40
+expect store_tries 19
+expect store_writes 19
 expect dirty 0
 reboot
 wait 300
-expect store_tries 4
-expect store_writes 3
+spin SELECT 1
+wait 20
+expect store_tries 19
+expect store_writes 19
+expect loadkind 3
 expect cc1 1
-expect cc2 74
+expect cc2 75
 expect cc3 11
 expect cc4 64
 expect value -95
 expect synced 1
-# Lot 2: the boot snapshot applied extcc (X2 = CC74) to the engine.
-midi B0 4A 7F
+# Remapped CC75 (0x4B) drives X2; old CC74 (0x4A) no longer drives X2.
+midi B0 4B 7F
 wait 80
 expect x2 1000
-midi B0 4A 00
+midi B0 4B 00
 wait 80
 expect x2 0
-# Failed SAVE of an edited v2 bank leaves the edit and dirty flag in RAM.
-turn K1 1
-expect value -94
-expect dirty 1
+midi B0 4A 7F
+wait 80
+expect x2 0
+midi B0 4A 00
 wait 40
-expect synced 1
-expect snapshot 1
+
+# --- 3. Failed SAVE (flash_fail) of migrated bank: retry in session and after reboot ---
+flash_load out:v1flash.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect store_tries 19
+expect store_writes 19
+expect migrated 1
+expect value -95
+listen
+flash_fail 1
+tap SAVE
+wait 80
+said SAVE ERROR
+expect store_tries 20
+expect store_writes 19
+expect saves_fail 1
+expect saves_ok 0
+expect migrated 1
+expect dirty 0
+expect value -95
+flash_fail 0
+# In-session retry succeeds immediately without reboot.
+tap SAVE
+wait 40
+expect store_tries 29
+expect store_writes 28
+expect saves_ok 1
+expect saves_fail 1
+expect migrated 0
+expect dirty 0
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect store_tries 29
+expect store_writes 28
+expect value -95
+
+# Failed first SAVE then power-cycle before retry: legacy v1 still on flash, still 0 implicit writes.
+flash_load out:v1flash.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
 flash_fail 1
 tap SAVE
 wait 40
-expect store_tries 5
-expect store_writes 3
+expect store_tries 30
+expect store_writes 28
+expect migrated 1
+flash_fail 0
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect store_tries 30
+expect store_writes 28
+expect loadkind 2
+expect migrated 1
+expect value -95
+tap SAVE
+wait 40
+expect store_tries 39
+expect store_writes 37
+expect migrated 0
+expect dirty 0
+
+# --- 4. Partial SAVE failure injection at exact IO save index (failsave k, one-shot) ---
+# Establish a committed native S0 on flash with known values and dump it for clean per-case restore.
+# Reboot so slot 0 INDEX[0] is -95 (untouched v1 slot 0 from flash), CCs {1,2,11,64}, saves_ok reset.
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect value -95
+expect cc1 1
+expect store_tries 39
+expect store_writes 37
+turn K1 10
+expect value -85
 expect dirty 1
-expect value -94
+setcc 1 21
+expect cc1 21
+wait 40
+expect snapshot 1
+tap SAVE
+wait 40
+expect dirty 0
+expect saves_ok 1
+flash_dump out:v3_s0_clean.bin
+
+# Case k = 0: very first group save fails -> zero objects written, reboot loads exact S0.
+flash_load out:v3_s0_clean.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect value -85
+expect cc1 21
+turn K1 5
+expect value -80
+turn PRESET 17
+expect slot 17
+turn K1 7
+expect value 7
+spin PRESET 110
+wait 20
+expect slot 127
+expect preset 128
+expect value 0
+turn K1 12
+expect value 12
+setcc 1 99
+expect cc1 99
+wait 40
+expect synced 1
+expect snapshot 1
+failsave 0
+tap SAVE
+wait 40
+expect store_tries 48
+expect store_writes 46
+expect saves_fail 1
+expect saves_ok 0
+expect dirty 1
+expect value 12
+expect cc1 99
+expect snapshot 1
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect degraded 0
+expect dirty 0
+expect value -85
+expect cc1 21
+turn PRESET 17
+expect value 0
+turn PRESET -17
+expect slot 0
+expect value -85
+
+# Case k = 3: 3 inactive-set groups written, 4th fails via IO wrapper -> manifest untouched.
+# Reboot loads S0; this also verifies partial inactive-set flash writes never mix into active set.
+flash_load out:v3_s0_clean.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect value -85
+turn K1 5
+turn PRESET 17
+turn K1 7
+spin PRESET 110
+wait 20
+turn K1 12
+setcc 1 99
+expect value 12
+expect cc1 99
+failsave 3
+tap SAVE
+wait 40
+expect store_tries 51
+expect store_writes 49
+expect saves_fail 1
+expect saves_ok 0
+expect dirty 1
+expect value 12
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect degraded 0
+expect dirty 0
+expect value -85
+expect cc1 21
+expect cc4 64
+turn PRESET 17
+expect value 0
+
+# Case k = 7: last (8th) group fails before manifest -> reboot still loads exact S0.
+flash_load out:v3_s0_clean.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+turn K1 5
+turn PRESET 17
+turn K1 7
+spin PRESET 110
+wait 20
+turn K1 12
+setcc 1 99
+failsave 7
+tap SAVE
+wait 40
+expect store_tries 58
+expect store_writes 56
+expect saves_fail 1
+expect dirty 1
+expect value 12
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect degraded 0
+expect value -85
+expect cc1 21
+expect store_tries 58
+expect store_writes 56
+
+# Case k = 8: ALL 8 groups written to inactive set, then manifest write fails -> reboot loads S0,
+# and in-session retry after reboot-less failure writes manifest + commits cleanly.
+flash_load out:v3_s0_clean.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+turn K1 5
+expect value -80
+setcc 1 99
+failsave 8
+tap SAVE
+wait 40
+expect store_tries 66
+expect store_writes 64
+expect saves_fail 1
+expect saves_ok 0
+expect dirty 1
+expect value -80
+expect cc1 99
+# One-shot injection already disarmed: in-session retry succeeds now.
+tap SAVE
+wait 40
+expect saves_ok 1
+expect saves_fail 1
+expect dirty 0
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect degraded 0
+expect dirty 0
+expect value -80
+expect cc1 99
+expect store_tries 68
+expect store_writes 66
+
+# CC-only edit after boot targets inactive set whose flash_gen cache is unknown (0):
+# SAVE writes all 8 target groups + manifest. Global flash_fail fails the very first group save,
+# keeps dirty and RAM CCs; retry writes 9 objects and commits cleanly.
+setcc 2 88
+wait 40
+expect cc2 88
+expect dirty 1
+flash_fail 1
+tap SAVE
+wait 40
+expect dirty 1
+expect cc2 88
+expect saves_fail 1
+expect store_tries 69
+expect store_writes 66
 flash_fail 0
 tap SAVE
 wait 40
-expect store_tries 6
-expect store_writes 4
 expect dirty 0
+expect cc2 88
+expect store_tries 78
+expect store_writes 75
 reboot
 wait 300
-expect value -94
-expect store_tries 6
-expect store_writes 4
-# Corrupt v2 data is rejected in RAM, factory sounds load, nothing is written.
-flash_load out:badflash.bin
-reboot
-wait 300
-expect bankver 1347572482
-expect store_tries 6
-expect store_writes 4
-expect value 32
-expect cc1 1
-expect cc2 2
-expect cc3 11
-expect cc4 64
-expect dirty 0
-# Oversized v2 with a valid custom prefix is rejected whole, without writing.
-flash_load out:longflash.bin
-reboot
-wait 300
-expect bankver 1347572482
-expect store_tries 6
-expect store_writes 4
-expect value 32
-expect cc1 1
-expect cc2 2
-expect cc3 11
-expect cc4 64
-expect dirty 0
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect cc1 99
+expect cc2 88
+expect value -80
+expect store_tries 78
+expect store_writes 75

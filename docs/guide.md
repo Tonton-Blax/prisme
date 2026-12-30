@@ -1,4 +1,6 @@
-# PRISME · Playing guide
+# PRISME 02 · Playing guide
+
+> This guide documents **PRISME 02** (`PRISME.html`, commit `1119be6`). The PRISME 03 Prototype 1 preview has its own in-page quick guide; see the [README](../README.md) for both emulators and their separate browser saves.
 
 This guide is the reference companion to the [README](../README.md): everything you need at the panel — navigation, modulation, filters, play and MIDI, the bank and its history — plus headphone sessions for judging the sounds by ear. Screen pictures are the instrument's own 240 × 240 display, captured while performing the gesture they show; captions name the page, the row, the move, and whether the session was edited — the small amber square after the sound name being the panel's own "edited, not saved yet" marker.
 
@@ -137,7 +139,7 @@ Permission is requested **only** when you click **Enable MIDI input**; the page 
 
 - Just listen, and leave SAVE untouched: opening the instrument or walking the presets never writes. On a fresh browser profile or a private window, with no saved bank, the factory sounds load directly.
 - If a profile already holds an old bank you want to keep, audition the factory sounds in a separate profile or private window; do not press SAVE or Factory reset in the profile holding the old bank. The page offers no export button.
-- On the FM-1 itself (not tested here), back up the old flash image with your own method before any write. A migrated bank stays in RAM until you explicitly SAVE, which overwrites the old bank object with the v2 layout. There is no automatic factory overwrite.
+- On the FM-1 itself (PRISME 02 has been flashed and rebooted on hardware, but no hardware musical validation is attested), back up the old flash image with your own method before any write. A migrated bank stays in RAM until you explicitly SAVE, which overwrites the old bank object with the v2 layout. There is no automatic factory overwrite.
 
 ## Headphone sessions
 
@@ -153,4 +155,4 @@ These are listening protocols for you to judge the instrument by ear; they are *
 
 ## Under the hood
 
-Build commands, the test suites, the emulated pi32v2 measurements and the design notes behind every behaviour above are in [docs/architecture.md](architecture.md).
+Build commands, the test suites, the emulated pi32v2 measurements and the design notes behind every behaviour above are in the [PRISME 02 technical notes](architecture.md).

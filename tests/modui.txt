@@ -1,0 +1,1640 @@
+# Lot 12 UX + SAVE integration: Perform/EDIT/FX, SEL states, borrow, catalogues, OFF depth kept,
+# exact aliases without copy, v3 routes & FX persisted via transactional SAVE and reload.
+wait 800
+listen
+expect loadkind 0
+expect page 0
+expect row 0
+expect focus 0
+expect param 102
+expect value 86
+expect selstate 0
+expect seleff 0
+expect source 0
+expect dirty 0
+expect cell0 86
+expect cell1 18
+expect cell2 0
+expect cell3 0
+expect dim_sel 0
+tap SEL
+wait 30
+expect page 0
+expect row 0
+expect focus 0
+expect param 102
+expect value 86
+expect selstate 0
+expect seleff 0
+expect source 0
+expect dirty 0
+expect cell0 86
+expect cell1 18
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+expect param 250
+expect value 0
+turn K1 1
+wait 20
+expect value 5
+turn K1 1
+wait 20
+expect value 6
+turn K1 1
+wait 20
+expect value 7
+turn K1 1
+wait 20
+expect value 8
+turn K1 1
+wait 20
+expect value 9
+turn K1 1
+wait 20
+expect value 10
+turn K1 1
+wait 20
+expect value 11
+turn K1 1
+wait 20
+expect value 12
+turn K1 1
+wait 20
+expect value 13
+turn K1 1
+wait 20
+expect value 14
+turn K1 1
+wait 20
+expect value 15
+turn K1 1
+wait 20
+expect value 16
+turn K1 1
+wait 20
+expect value 17
+turn K1 1
+wait 20
+expect value 18
+turn K1 1
+wait 20
+expect value 18
+turn K1 1
+wait 20
+expect value 18
+turn K1 -1
+wait 20
+expect value 17
+turn K1 -1
+wait 20
+expect value 16
+turn K1 -1
+wait 20
+expect value 15
+turn K1 -1
+wait 20
+expect value 14
+turn K1 -1
+wait 20
+expect value 13
+turn K1 -1
+wait 20
+expect value 12
+turn K1 -1
+wait 20
+expect value 11
+turn K1 -1
+wait 20
+expect value 10
+turn K1 -1
+wait 20
+expect value 9
+turn K1 -1
+wait 20
+expect value 8
+turn K1 -1
+wait 20
+expect value 7
+turn K1 -1
+wait 20
+expect value 6
+turn K1 -1
+wait 20
+expect value 5
+turn K1 -1
+wait 20
+expect value 0
+turn K1 -1
+wait 20
+expect value 0
+turn K1 -1
+wait 20
+expect value 0
+turn K1 -1
+wait 20
+expect value 0
+turn K1 1
+wait 20
+expect value 5
+turn K1 1
+wait 20
+expect value 6
+turn K1 1
+wait 20
+expect value 7
+turn K1 1
+wait 20
+expect value 8
+expect value 8
+tap SEL
+wait 30
+expect selstate 2
+turn K1 14
+wait 20
+expect value 14
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect selstate 1
+turn K1 -20
+wait 20
+expect value 0
+tap SEL
+wait 30
+expect param 260
+expect value 14
+listen
+wait 40
+where
+wait 60
+said 001 GLASS EDIT OSC Ratio Depth OSC1 +14 ST
+spin SELECT 1
+wait 30
+spin SELECT -1
+wait 30
+expect row 0
+expect selstate 0
+press SEL
+wait 30
+expect seleff 1
+expect selstate 0
+expect param 250
+turn K1 2
+wait 20
+expect value 6
+release SEL
+wait 30
+expect selstate 0
+expect param 8
+tap SEL
+wait 30
+expect param 250
+expect value 6
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+turn K1 -20
+wait 20
+expect value 0
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+expect value 7
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+turn K1 -20
+wait 20
+expect value 0
+turn K1 1
+wait 20
+expect value 5
+turn K1 1
+wait 20
+expect value 6
+turn K1 1
+wait 20
+expect value 7
+turn K1 1
+wait 20
+expect value 8
+turn K1 1
+wait 20
+expect value 9
+turn K1 1
+wait 20
+expect value 10
+turn K1 1
+wait 20
+expect value 11
+turn K1 1
+wait 20
+expect value 12
+turn K1 1
+wait 20
+expect value 13
+turn K1 1
+wait 20
+expect value 14
+turn K1 1
+wait 20
+expect value 15
+turn K1 1
+wait 20
+expect value 16
+turn K1 1
+wait 20
+expect value 17
+turn K1 1
+wait 20
+expect value 18
+turn K1 1
+wait 20
+expect value 18
+turn K1 -1
+wait 20
+expect value 17
+turn K1 -1
+wait 20
+expect value 16
+turn K1 -1
+wait 20
+expect value 15
+turn K1 -1
+wait 20
+expect value 14
+turn K1 -1
+wait 20
+expect value 13
+turn K1 -1
+wait 20
+expect value 12
+turn K1 -1
+wait 20
+expect value 11
+turn K1 -1
+wait 20
+expect value 10
+turn K1 -1
+wait 20
+expect value 9
+turn K1 -1
+wait 20
+expect value 8
+turn K1 -1
+wait 20
+expect value 7
+turn K1 -1
+wait 20
+expect value 6
+turn K1 -1
+wait 20
+expect value 5
+turn K1 -1
+wait 20
+expect value 0
+turn K1 -1
+wait 20
+expect value 0
+turn K1 -1
+wait 20
+expect value 0
+tap HOME
+wait 20
+spin SELECT 2
+wait 30
+expect page 0
+expect row 2
+expect selstate 0
+tap SEL
+wait 30
+expect param 4
+turn K1 -20
+wait 20
+expect value 0
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+turn K1 1
+wait 20
+expect value 12
+tap SEL
+wait 30
+expect param 3
+turn K1 40
+wait 20
+expect value 40
+tap HOME
+wait 20
+spin SELECT 2
+wait 30
+expect page 0
+expect row 2
+expect selstate 0
+expect value 9
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+expect selstate 1
+turn K1 -30
+wait 20
+expect value 0
+turn K1 1
+wait 20
+expect value 5
+turn K1 1
+wait 20
+expect value 6
+turn K1 1
+wait 20
+expect value 7
+turn K1 1
+wait 20
+expect value 8
+turn K1 1
+wait 20
+expect value 9
+turn K1 1
+wait 20
+expect value 10
+turn K1 1
+wait 20
+expect value 11
+turn K1 1
+wait 20
+expect value 12
+turn K1 1
+wait 20
+expect value 13
+turn K1 1
+wait 20
+expect value 14
+turn K1 1
+wait 20
+expect value 15
+turn K1 1
+wait 20
+expect value 16
+turn K1 1
+wait 20
+expect value 17
+turn K1 1
+wait 20
+expect value 18
+turn K1 1
+wait 20
+expect value 18
+turn K1 1
+wait 20
+expect value 18
+tap SEL
+wait 30
+expect selstate 2
+expect selstates 3
+spin SELECT 1
+wait 30
+expect selstate 0
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+press SEL
+wait 30
+turn K1 3 22
+wait 20
+release SEL
+wait 30
+expect cell0 89
+expect selstate 0
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+expect param 0
+expect value 32
+expect cell0 32
+expect cell1 0
+expect cell2 18
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 3
+wait 30
+expect page 1
+expect row 3
+expect selstate 0
+expect param 0
+expect value 32
+expect cell0 32
+expect cell1 0
+expect cell2 18
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+expect param 1
+expect value 7
+expect cell0 7
+expect cell1 3
+expect cell2 4
+expect cell3 1
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+expect param 1
+expect value 7
+expect cell0 7
+expect cell1 3
+expect cell2 4
+expect cell3 1
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 17
+expect value 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 17
+expect value 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 18
+expect value 100
+expect cell0 100
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 18
+expect value 100
+expect cell0 100
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 2
+wait 30
+expect page 0
+expect row 2
+expect selstate 0
+expect param 2
+expect value 9
+expect cell0 9
+expect cell1 0
+expect cell2 12
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+expect page 2
+expect row 0
+expect selstate 0
+expect param 2
+expect value 9
+expect cell0 9
+expect cell1 0
+expect cell2 12
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 2
+wait 30
+expect page 0
+expect row 2
+expect selstate 0
+tap SEL
+wait 30
+expect param 4
+expect value 12
+expect cell0 12
+expect cell1 10
+expect cell2 8
+expect cell3 12
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 2
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+expect param 4
+expect value 12
+expect cell0 12
+expect cell1 10
+expect cell2 8
+expect cell3 12
+tap HOME
+wait 20
+spin SELECT 2
+wait 30
+expect page 0
+expect row 2
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 3
+expect value 40
+expect cell0 40
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 2
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 3
+expect value 40
+expect cell0 40
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+expect param 7
+expect value 76
+expect cell0 76
+expect cell1 0
+expect cell2 32
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+spin SELECT 3
+wait 30
+expect page 1
+expect row 2
+expect selstate 0
+expect param 7
+expect value 76
+expect cell0 76
+expect cell1 0
+expect cell2 32
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+expect param 252
+expect value 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 2
+expect selstate 0
+tap SEL
+wait 30
+expect param 252
+expect value 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 262
+expect value 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 2
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect param 262
+expect value 0
+expect cell0 0
+expect cell1 0
+expect cell2 0
+expect cell3 0
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+turn K1 4
+wait 20
+turn K2 -3
+wait 20
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 11
+expect row 0
+expect selstate 0
+turn K4 27
+wait 20
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 12
+expect row 0
+expect selstate 0
+turn K4 33
+wait 20
+tap HOME
+wait 20
+expect page 0
+expect row 0
+expect selstate 0
+expect cell0 93
+expect cell1 15
+expect cell2 27
+expect cell3 33
+turn K3 8
+wait 20
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 11
+expect row 0
+expect selstate 0
+expect cell3 35
+tap HOME
+wait 20
+expect page 0
+expect row 0
+expect selstate 0
+turn K1 2
+wait 20
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+expect cell0 95
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+tap SEL
+wait 30
+spin ALGO 1
+wait 30
+expect selstate 3
+expect focus 1
+turn SELECT 1
+wait 20
+expect selstate 0
+spin PRESET 16
+wait 30
+expect slot 16
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 2
+wait 30
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+turn K1 3
+wait 20
+tap SEL
+wait 30
+turn K1 20
+wait 20
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 1
+wait 30
+expect page 1
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+turn K1 5
+wait 20
+tap SEL
+wait 30
+turn K1 -40
+wait 20
+spin PRESET -17
+wait 30
+expect slot 127
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+turn K2 4
+wait 20
+tap SEL
+wait 30
+turn K2 30
+wait 20
+tap GLO
+wait 20
+spin SELECT 3
+wait 30
+
+expect page 9
+expect selstate 0
+turn K3 6
+wait 20
+expect cc3 17
+expect dirty 1
+expect store_tries 0
+expect store_writes 0
+tap HOME
+wait 20
+expect slot 127
+failsave 2
+
+tap SAVE
+wait 50
+expect store_tries 2
+expect store_writes 2
+expect dirty 1
+expect cc3 17
+spin PRESET 17
+wait 30
+expect slot 16
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 3
+wait 30
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect cell0 20
+spin PRESET -17
+wait 30
+expect slot 127
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect value 0
+flash_fail 1
+
+tap SAVE
+wait 50
+expect store_tries 3
+expect store_writes 2
+expect dirty 1
+flash_fail 0
+
+tap SAVE
+wait 50
+expect dirty 0
+expect store_tries 12
+expect store_writes 11
+expect synced 1
+expect snapshot 1
+reboot
+wait 400
+expect loadkind 3
+expect degraded 0
+expect store_tries 12
+expect store_writes 11
+expect cc3 17
+spin PRESET 16
+wait 30
+expect slot 16
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+expect value 7
+tap SEL
+wait 30
+expect param 260
+expect value 20
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 1
+wait 30
+expect page 1
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+expect value 9
+tap SEL
+wait 30
+expect value -40
+spin PRESET -17
+wait 30
+expect slot 127
+expect preset 128
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+expect cell1 8
+tap SEL
+wait 30
+expect cell1 30
+spin PRESET 21
+wait 30
+expect slot 20
+expect name0 73
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 3
+wait 30
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+expect cell0 0
+tap SEL
+wait 30
+expect cell0 0
+spin PRESET -4
+wait 30
+expect slot 16
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+turn K1 7
+wait 20
+tap SAVE
+wait 50
+expect store_tries 21
+expect store_writes 20
+reboot
+wait 400
+spin PRESET 16
+wait 30
+expect slot 16
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+expect value 7
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 3
+wait 30
+expect page 1
+expect row 3
+expect selstate 0
+expect value 7
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+expect param 1
+expect selstates 4
+tap SEL
+wait 30
+expect param 17
+expect selstates 4
+tap SEL
+wait 30
+expect param 18
+expect selstates 4
+tap SEL
+wait 30
+expect param 0
+expect selstates 4
+expect selstate 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+expect param 1
+expect selstates 4
+tap SEL
+wait 30
+expect param 17
+expect selstates 4
+tap SEL
+wait 30
+expect param 18
+expect selstates 4
+tap SEL
+wait 30
+expect param 0
+expect selstates 4
+expect selstate 0
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+expect focus 0
+expect param 102
+tap SEL
+wait 30
+expect param 105
+tap SEL
+wait 30
+expect param 109
+tap SEL
+wait 30
+expect param 102
+expect selstate 0
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+press SEL
+wait 30
+turn PRESET 2
+wait 20
+expect slot 48
+release SEL
+wait 30
+expect selstate 0
+expect slot 48
+press SEL
+wait 30
+turn PRESET -1
+wait 20
+release SEL
+wait 30
+expect selstate 0
+spin PRESET -16
+wait 30
+expect slot 16
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+press SEL
+wait 30
+expect seleff 1
+expect param 1
+turn K1 3
+wait 20
+expect value 3
+release SEL
+wait 30
+expect selstate 0
+expect param 0
+expect value 7
+tap SEL
+wait 30
+expect param 1
+expect value 3
+tap HOME
+wait 20
+spin SELECT 2
+wait 30
+expect page 0
+expect row 2
+expect selstate 0
+press SEL
+wait 30
+expect seleff 1
+expect param 4
+turn K1 -2
+wait 20
+expect value 0
+release SEL
+wait 30
+expect selstate 0
+expect param 2
+expect value 0
+tap SEL
+wait 30
+expect value 0
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+tap SEL
+wait 30
+press SEL
+wait 30
+expect param 18
+expect seleff 3
+turn K1 6 15
+wait 20
+expect value 6
+release SEL
+wait 30
+expect selstate 3
+expect param 18
+expect value 6
+spin SELECT 1
+wait 30
+spin SELECT -1
+wait 30
+expect selstate 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 1
+wait 30
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+turn K1 8
+wait 20
+expect value 15
+listen
+wait 40
+where
+wait 60
+said 017 INIT EDIT OSC Ratio Source OSC1 X1 CC1
+listen
+wait 30
+tap HOME
+wait 20
+expect page 0
+expect row 0
+expect selstate 0
+listen
+wait 40
+where
+wait 60
+said 017 INIT HOME Cutoff 18.00 kHz
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+tap SEL
+wait 30
+listen
+wait 40
+where
+wait 60
+said 017 INIT HOME Level Source OSC1 OFF
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+listen
+wait 40
+where
+wait 60
+said 017 INIT EDIT OSC Ratio Source OSC1 X1 CC1
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+listen
+wait 40
+where
+wait 60
+said 017 INIT EDIT OSC Ratio Depth OSC1 +20 ST
+tap HOME
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+expect page 2
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+listen
+wait 40
+where
+wait 60
+said 017 INIT EDIT PD PD Source OSC1 OFF
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 11
+expect row 0
+expect selstate 0
+listen
+wait 40
+where
+wait 60
+said 017 INIT FX CHORUS Chorus Rate 20 %
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 12
+expect row 0
+expect selstate 0
+listen
+wait 40
+where
+wait 60
+said 017 INIT FX PLATE Plate Size 50 %
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+listen
+wait 40
+where
+wait 60
+said 017 INIT FX FILTER Cutoff Source M1 OFF
+spin PRESET -16
+wait 30
+expect slot 0
+tap HOME
+wait 20
+expect page 0
+expect row 0
+expect selstate 0
+expect focus 0
+tap SAVE
+wait 50
+expect dirty 0
+wait 1400
+fbdump modui_perform_clean.bin
+turn K4 25
+wait 20
+turn K3 20
+wait 20
+turn K1 2
+wait 20
+expect dirty 1
+expect focus 0
+fbdump modui_perform_dirty.bin
+tap HOME
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+turn K1 -20
+wait 20
+expect value 0
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect focus 0
+expect selstate 2
+expect value 14
+fbdump modui_ratio_off_d.bin
+turn K1 4
+wait 20
+expect value 18
+expect cell0 18
+fbdump modui_ratio_off_d2.bin
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+turn K1 5
+wait 20
+expect value 9
+tap HOME
+wait 20
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect focus 0
+expect value 18
+fbdump modui_ratio_on_d.bin
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+expect focus 0
+fbdump modui_filter_base.bin
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+expect focus 0
+fbdump modui_filter_src.bin
+tap HOME
+wait 20
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect focus 0
+fbdump modui_filter_depth.bin
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 11
+expect row 0
+expect selstate 0
+expect focus 0
+turn K4 -55
+wait 20
+expect cell3 0
+fbdump modui_chorus.bin
+tap HOME
+wait 20
+tap FX
+wait 20
+tap FX
+wait 20
+expect page 12
+expect row 0
+expect selstate 0
+spin ALGO 1
+wait 30
+expect focus 0
+fbdump modui_plate.bin
+tap HOME
+wait 20
+tap EDIT
+wait 20
+tap EDIT
+wait 20
+expect page 2
+expect row 0
+expect selstate 0
+expect focus 0
+fbdump modui_edit_pd.bin
+tap HOME
+wait 20
+tap EDIT
+wait 20
+spin SELECT 1
+wait 30
+expect page 2
+expect row 1
+expect selstate 0
+expect focus 0
+fbdump modui_edit_pd_shape_a.bin
+tap HOME
+wait 20
+spin SELECT 1
+wait 30
+expect page 0
+expect row 1
+expect selstate 0
+tap SEL
+wait 30
+tap SEL
+wait 30
+tap SEL
+wait 30
+expect focus 0
+fbdump modui_pm_control_depth.bin
+tap HOME
+wait 20
+spin SELECT 3
+wait 30
+expect page 0
+expect row 3
+expect selstate 0
+expect focus 0
+press SEL
+wait 30
+expect selstate 0
+expect seleff 1
+expect param 252
+wait 60
+fbdump modui_borrow_held.bin
+release SEL
+wait 30
+expect selstate 1
+spin SELECT 1
+wait 30
+expect selstate 0
+tap SAVE
+wait 50
+expect dirty 0
+expect store_tries 33
+expect store_writes 32
