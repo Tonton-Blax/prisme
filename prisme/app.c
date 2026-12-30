@@ -29,6 +29,8 @@ static int bank_load_kind, bank_save_ok, bank_save_err;
 /* Host-only one-shot partial SAVE failure injection: let `fail_at` io saves succeed, fail the next
  * one once and disarm (-1 disarms immediately). Never present in target or Web firmware. */
 static int host_save_fail_at = -1;
+static uint32_t host_lit, host_dim, host_btn_once;
+static int host_btn_once_valid;
 static int host_store_save(uint32_t obj, const void *src, uint32_t len)
 {
     if (host_save_fail_at == 0) {
@@ -52,6 +54,11 @@ typedef struct {
     unsigned redraw, voices, volume, vol_at;
     int sel_state;             /* latched SEL state of current row: 0 = VALUE/base */
     int edit_last;             /* last EDIT section 0 OSC / 1 PD (first access OSC) */
+    int init_dialog;           /* 1 while the INITIALIZE confirmation window is open */
+    int init_armed;            /* 1 after a SAVE release scan, for a fresh SEL press */
+    int save_hold;             /* 1 while a SAVE press is tracked for short/long release */
+    int sel_block;             /* swallow the SEL release after a modal confirm/cancel */
+    uint32_t save_at;          /* SAVE press timestamp (ms) */
 } PrUi;
 static PrUi pr_ui;
 _Static_assert(offsetof(PrUi, screen) == 0 && offsetof(PrUi, slot) == 64 &&
@@ -78,6 +85,7 @@ static volatile struct {
 static void pr_draw(unsigned mask);
 static void ui_present(uint32_t now);
 static int splash_step(uint32_t now);
+static void init_target_label(char out[16]);
 
 enum { HEADER = 1, TITLE = 2, GRAPH = 4, CAPTION = 8, DIAL = 16, ALL = 255 };
 #define BIT(x) (1u << (x))
@@ -212,6 +220,7 @@ void app_init(void)
     bank_save_ok = bank_save_err = 0;
 #ifdef PLAT_HOST
     host_save_fail_at = -1;
+    host_btn_once_valid = 0;
 #endif
     load_bank(); /* never writes flash; sets bank.dirty / bank.migrated / bank.degraded */
     pr_ui.dirty = bank.dirty;
@@ -772,9 +781,7 @@ static void switch_screen(int s)
     pr_ui.redraw = ALL;
     pr_ui.announce = 1;
 }
-#ifdef PLAT_HOST
-static uint32_t host_lit, host_dim;
-#endif
+
 static int family_key(int s)
 {
     switch (s) {
@@ -855,20 +862,62 @@ static void edit_dial(int i, int delta)
     }
     pr_ui.redraw |= mask;
 }
+static void pr_update_lights(uint32_t btn, uint32_t keys)
+{
+    int nst = row_sel_states(pr_ui.screen, pr_ui.row[pr_ui.screen]);
+    uint32_t bright = btn | BIT(family_key(pr_ui.screen)) | (pr_ui.dirty ? BIT(B_SAVE) : 0u) |
+                      ((pr_ui.sel_state || (btn & BIT(B_SEL))) ? BIT(B_SEL) : 0u);
+    uint32_t dim = BIT(B_HOME) | BIT(B_EDIT) | BIT(B_ENV) | BIT(B_LFO) | BIT(B_FX) | BIT(B_GLO);
+    if (nst)
+        dim |= BIT(B_SEL);
+#ifdef PLAT_HOST
+    host_lit = bright;
+    host_dim = dim;
+#endif
+    plat_lights(bright, keys, dim, 0, 1);
+}
+
+static void pr_save_bank(void)
+{
+    int rc = bank_v4_save_io(&bank, &bank_store_io);
+    pr_ui.dirty = bank.dirty;
+    if (rc < 0) {
+        bank_save_err++;
+        app_say("SAVE", "ERROR"); /* RAM edits, dirty and migrated flags kept for retry */
+    } else {
+        if (rc > 0)
+            bank_save_ok++;
+        app_say("BANK", "SAVED");
+    }
+}
+
+static void pr_init_confirm(void)
+{
+    char target[16];
+    init_target_label(target);
+    patch_v4_defaults(&CURRENT);
+    bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & (BANK_SLOTS - 1)) >> 4));
+    pr_ui.dirty = bank.dirty;
+    publish();
+    app_say("INIT", target);
+}
+
 static void pr_input(void)
 {
     int gesture = 0;
     touch_poll();
-    uint32_t keys = touch_keys(), btn = plat_buttons(), down = btn & ~pr_ui.btn, up = pr_ui.btn & ~btn;
+    uint32_t keys = touch_keys(), btn = plat_buttons();
+#ifdef PLAT_HOST
+    if (host_btn_once_valid) {
+        btn = host_btn_once;
+        host_btn_once_valid = 0;
+    }
+#endif
+    uint32_t down = btn & ~pr_ui.btn, up = pr_ui.btn & ~btn;
+    uint32_t now = plat_ms();
     pr_ui.btn = btn;
     if (down || up)
         gesture = 1;
-    if (down & BIT(B_OCTDN))
-        pr_ui.octave = clamp(pr_ui.octave - 1, -3, 3);
-    if (down & BIT(B_OCTUP))
-        pr_ui.octave = clamp(pr_ui.octave + 1, -3, 3);
-    if (down & (BIT(B_OCTDN) | BIT(B_OCTUP)))
-        pr_ui.redraw |= HEADER;
     if (keys != pr_ui.keys) {
         gesture = 1;
         for (int k = 0; k < NKEYS; k++)
@@ -887,6 +936,90 @@ static void pr_input(void)
         gates = keys;
     }
     audition = !!(btn & BIT(B_PLAY));
+    /* Classify a tracked SAVE press by elapsed time, including its release front:
+     * < 1500 ms writes on release; >= 1500 ms opens INITIALIZE and never writes,
+     * even if the first scan reaching 1500 ms is the release scan. */
+    int opened = 0;
+    if (!pr_ui.init_dialog && pr_ui.save_hold) {
+        uint32_t elapsed = now - pr_ui.save_at;
+        if (elapsed >= 1500u) {
+            pr_ui.save_hold = 0;
+            pr_ui.init_dialog = 1;
+            pr_ui.init_armed = 0; /* no SEL confirmation during the opening frame */
+            if (btn & BIT(B_SEL))
+                pr_ui.sel_block = 1; /* SEL already held must not confirm on release */
+            pr_ui.redraw = ALL;
+            pr_ui.announce = 1;
+            gesture = 1;
+            opened = 1;
+        } else if (up & BIT(B_SAVE)) {
+            pr_ui.save_hold = 0;
+            pr_save_bank();
+        }
+    }
+    if (pr_ui.init_dialog) {
+        int nav = 0, save_now = (btn & BIT(B_SAVE)) != 0;
+        /* Arm only on a scan after SAVE release and after the opening frame. */
+        pr_ui.init_armed = (!opened && !save_now && !(up & BIT(B_SAVE))) ? 1 : 0;
+        if (down & BIT(B_SAVE)) {
+            /* Fresh SAVE cancels and is swallowed (no save on its release, no reopen). */
+            pr_ui.init_dialog = 0;
+            pr_ui.sel_block = (btn & BIT(B_SEL)) != 0;
+            pr_ui.redraw = ALL;
+            gesture = 1;
+        } else if (pr_ui.init_armed && (down & BIT(B_SEL))) {
+            /* Fresh SEL after SAVE release confirms once; its release must not cycle SEL. */
+            pr_ui.init_dialog = 0;
+            pr_ui.sel_block = 1;
+            pr_ui.sel_used = 1;
+            pr_ui.sel_prev = pr_ui.sel_state;
+            pr_init_confirm();
+            pr_ui.redraw = ALL;
+            gesture = 1;
+        } else {
+            if (down & ~(BIT(B_SAVE) | BIT(B_SEL) | BIT(B_PLAY)))
+                nav = 1;
+            if (!nav) {
+                int e;
+                e = plat_enc(EN_SELECT);
+                if (e) nav = 1;
+                e = plat_enc(EN_ALGO);
+                if (e) nav = 1;
+                e = plat_enc(EN_PRESET);
+                if (e) nav = 1;
+                for (int i = 0; i < 4; i++) {
+                    e = plat_enc(EN_K1 + i);
+                    if (e) nav = 1;
+                }
+            }
+            if (nav) {
+                /* Navigation cancels without running the underlying command. */
+                pr_ui.init_dialog = 0;
+                pr_ui.sel_block = (btn & BIT(B_SEL)) != 0;
+                pr_ui.redraw = ALL;
+                gesture = 1;
+            } else {
+                if (down & BIT(B_SEL))
+                    pr_ui.sel_block = 1; /* pressed while SAVE held or on opening/release front */
+                if (pr_ui.sel_block && (up & BIT(B_SEL)))
+                    pr_ui.sel_block = 0;
+            }
+        }
+        if (gesture)
+            pr_input_seq++;
+        pr_update_lights(btn, keys);
+        return;
+    }
+    if (down & BIT(B_SAVE)) {
+        pr_ui.save_hold = 1;
+        pr_ui.save_at = now;
+    }
+    if (down & BIT(B_OCTDN))
+        pr_ui.octave = clamp(pr_ui.octave - 1, -3, 3);
+    if (down & BIT(B_OCTUP))
+        pr_ui.octave = clamp(pr_ui.octave + 1, -3, 3);
+    if (down & (BIT(B_OCTDN) | BIT(B_OCTUP)))
+        pr_ui.redraw |= HEADER;
     if (down & BIT(B_HOME)) {
         pr_ui.row[S_HOME] = 0;
         switch_screen(S_HOME);
@@ -911,26 +1044,33 @@ static void pr_input(void)
         switch_screen(pr_ui.glo_last);
 
     int nst = row_sel_states(pr_ui.screen, pr_ui.row[pr_ui.screen]);
-    if (down & BIT(B_SEL)) {
-        pr_ui.sel_used = 0;
-        pr_ui.sel_prev = pr_ui.sel_state;
-        if (nst) {
-            pr_ui.redraw = ALL;
-            pr_ui.announce = 1;
+    if (pr_ui.sel_block) {
+        if (up & BIT(B_SEL)) {
+            pr_ui.sel_block = 0;
+            pr_ui.redraw = ALL; /* clear any borrowed-source display from the held SEL */
         }
-    }
-    if (up & BIT(B_SEL)) {
-        if (nst) {
-            int base = (pr_ui.sel_prev >= 0 && pr_ui.sel_prev < nst) ? pr_ui.sel_prev : 0;
-            pr_ui.sel_state = pr_ui.sel_used ? base : (base + 1) % nst;
+    } else {
+        if (down & BIT(B_SEL)) {
+            pr_ui.sel_used = 0;
+            pr_ui.sel_prev = pr_ui.sel_state;
+            if (nst) {
+                pr_ui.redraw = ALL;
+                pr_ui.announce = 1;
+            }
         }
-        int fc = focus_count(pr_ui.screen);
-        if (pr_ui.focus >= fc)
-            pr_ui.focus = fc - 1;
-        pr_ui.source = pr_ui.sel_state != 0;
-        if (nst) {
-            pr_ui.redraw = ALL;
-            pr_ui.announce = 1;
+        if (up & BIT(B_SEL)) {
+            if (nst) {
+                int base = (pr_ui.sel_prev >= 0 && pr_ui.sel_prev < nst) ? pr_ui.sel_prev : 0;
+                pr_ui.sel_state = pr_ui.sel_used ? base : (base + 1) % nst;
+            }
+            int fc = focus_count(pr_ui.screen);
+            if (pr_ui.focus >= fc)
+                pr_ui.focus = fc - 1;
+            pr_ui.source = pr_ui.sel_state != 0;
+            if (nst) {
+                pr_ui.redraw = ALL;
+                pr_ui.announce = 1;
+            }
         }
     }
     int d = plat_enc(EN_SELECT);
@@ -968,28 +1108,7 @@ static void pr_input(void)
     }
     if (gesture)
         pr_input_seq++;
-    if (down & BIT(B_SAVE)) {
-        int rc = bank_v4_save_io(&bank, &bank_store_io);
-        pr_ui.dirty = bank.dirty;
-        if (rc < 0) {
-            bank_save_err++;
-            app_say("SAVE", "ERROR"); /* RAM edits, dirty and migrated flags kept for retry */
-        } else {
-            if (rc > 0)
-                bank_save_ok++;
-            app_say("BANK", "SAVED");
-        }
-    }
-    uint32_t bright = btn | BIT(family_key(pr_ui.screen)) | (pr_ui.dirty ? BIT(B_SAVE) : 0u) |
-                      ((pr_ui.sel_state || (btn & BIT(B_SEL))) ? BIT(B_SEL) : 0u);
-    uint32_t dim = BIT(B_HOME) | BIT(B_EDIT) | BIT(B_ENV) | BIT(B_LFO) | BIT(B_FX) | BIT(B_GLO);
-    if (nst)
-        dim |= BIT(B_SEL);
-#ifdef PLAT_HOST
-    host_lit = bright;
-    host_dim = dim;
-#endif
-    plat_lights(bright, keys, dim, 0, 1);
+    pr_update_lights(btn, keys);
 }
 void app_input_only(void)
 {
@@ -1029,6 +1148,21 @@ static void preset_label(char out[16])
         j++;
     }
     out[4 + j] = 0;
+}
+
+/* "001 INIT" .. "128 INIT" for the INITIALIZE window and its confirmation. */
+static void init_target_label(char out[16])
+{
+    int n = (pr_ui.slot & (BANK_SLOTS - 1)) + 1;
+    out[0] = (char)('0' + (n / 100) % 10);
+    out[1] = (char)('0' + (n / 10) % 10);
+    out[2] = (char)('0' + n % 10);
+    out[3] = ' ';
+    out[4] = 'I';
+    out[5] = 'N';
+    out[6] = 'I';
+    out[7] = 'T';
+    out[8] = 0;
 }
 
 #include "display.h"
@@ -1096,7 +1230,10 @@ static void ui_present(uint32_t now)
     int where = ann_on() && ann_where();
     if (ann_on() && (where || (pr_ui.announce && (pr_ui.redraw & TITLE)))) {
         char msg[120];
-        announce_screen(msg, sizeof msg);
+        if (pr_ui.init_dialog)
+            announce_init_dialog(msg, sizeof msg);
+        else
+            announce_screen(msg, sizeof msg);
         ann_say(msg, 0, ANN_NOW);
     }
     pr_ui.announce = 0;
@@ -1217,6 +1354,15 @@ int app_expect(const char *what, int *got)
         *got = pr_ui.slot;
     else if (!strcmp(what, "dirty"))
         *got = pr_ui.dirty;
+    else if (!strcmp(what, "initdialog"))
+        *got = pr_ui.init_dialog;
+    else if (!strcmp(what, "initarmed"))
+        *got = pr_ui.init_armed;
+    else if (!strcmp(what, "isinit")) {
+        PatchV4 ref;
+        patch_v4_defaults(&ref);
+        *got = memcmp(&CURRENT, &ref, sizeof ref) == 0;
+    }
     else if (!strcmp(what, "voices"))
         *got = voice_count;
     else if (!strcmp(what, "bankver"))
@@ -1362,6 +1508,12 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         pr_ui.redraw |= HEADER;
         publish();
         printf("  ok setv4 %s %d = %d\n", a, v, x);
+        return 1;
+    }
+    if (!strcmp(cmd, "btnonce")) {
+        host_btn_once = (uint32_t)strtoul(a, 0, 0);
+        host_btn_once_valid = 1;
+        printf("  ok btnonce %u\n", host_btn_once);
         return 1;
     }
     if (strcmp(cmd, "setcc"))

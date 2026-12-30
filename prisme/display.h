@@ -6,7 +6,10 @@
 #define MUTE RGB(163, 180, 197)
 #define PAPER RGB(244, 247, 252)
 #define GOLD RGB(255, 176, 49)
-#define TRACE RGB(93, 232, 208)
+#define TRACE RGB(93, 232, 208) /* #5DE8D0: trace and SEL source marker */
+#define SEL_DEPTH RGB(196, 154, 255) /* #C49AFF: SEL depth marker */
+#define SEL_SOURCE_DIM RGB(51, 128, 114) /* attenuated unfocused source */
+#define SEL_DEPTH_DIM RGB(108, 85, 140) /* attenuated unfocused depth */
 #define UI_FILTER_SPAN 8.491853096f
 static const char *const op_labels[] = {"OSC1", "OSC2", "OSC3", "OSC4"};
 static const char *const e_labels[] = {"E1", "E2", "E3", "E4"};
@@ -1601,6 +1604,34 @@ static void caption(void)
 }
 
 /* --------------------------------------------------------------- dials --- */
+enum { SEL_ROLE_VALUE = 0, SEL_ROLE_SOURCE, SEL_ROLE_DEPTH };
+static int item_sel_role(Item it)
+{
+    if (it.kind == IT_MSRC || it.kind == IT_LFO_RSRC)
+        return SEL_ROLE_SOURCE;
+    if (it.kind == IT_MDEPTH || it.kind == IT_LFO_RDEPTH)
+        return SEL_ROLE_DEPTH;
+    if (it.kind == IT_V) {
+        if (it.idx == PM_SRC || it.idx == PD_SRC || it.idx == PM_MOD_SRC)
+            return SEL_ROLE_SOURCE;
+        if (it.idx == DEPTH || it.idx == PM_MOD)
+            return SEL_ROLE_DEPTH;
+    } else if (it.kind == IT_G) {
+        if (it.idx >= CUT1_SRC && it.idx <= CUT4_SRC)
+            return SEL_ROLE_SOURCE;
+        if (it.idx >= CUT1_DEPTH && it.idx <= CUT4_DEPTH)
+            return SEL_ROLE_DEPTH;
+    }
+    return SEL_ROLE_VALUE;
+}
+static uint16_t sel_top_color(int role, int focus)
+{
+    if (role == SEL_ROLE_SOURCE)
+        return focus ? TRACE : SEL_SOURCE_DIM;
+    if (role == SEL_ROLE_DEPTH)
+        return focus ? SEL_DEPTH : SEL_DEPTH_DIM;
+    return focus ? GOLD : GRID;
+}
 static void dial(int col)
 {
     int focus = col == pr_ui.focus;
@@ -1611,7 +1642,7 @@ static void dial(int col)
     cell_value(it, col, main, bottom);
     cv_begin(60, 64, INK);
     cv_rect(1, 0, 58, 64, focus ? RGB(53, 42, 24) : LAYER);
-    cv_rect(1, 0, 58, 2, focus ? GOLD : GRID);
+    cv_rect(1, 0, 58, 2, sel_top_color(item_sel_role(it), focus));
     uint16_t lcol = !enabled ? DISABLED : focus ? GOLD : MUTE;
     if (it.kind == IT_G && it.idx >= CUT1_DEPTH && it.idx <= CUT4_DEPTH) {
         const char *src = source_name(CURRENT.g[CUT1_SRC + col]);
@@ -1750,6 +1781,54 @@ static void announce_screen(char *out, int cap)
     #undef ADD
 }
 
+static void announce_init_dialog(char *out, int cap)
+{
+    char cur[16], tgt[16];
+    preset_label(cur);
+    init_target_label(tgt);
+    int n = 0;
+    #define ADD(str) do { const char *q_ = (str); while (q_ && *q_ && n + 2 < cap) out[n++] = *q_++; } while (0)
+    ADD("INITIALIZE ");
+    ADD(cur);
+    ADD(" to ");
+    ADD(tgt);
+    ADD(" Reset current preset? SEL Confirm SAVE Cancel");
+    out[n] = 0;
+    #undef ADD
+}
+
+static void init_dialog_overlay(void)
+{
+    enum { W = 220, H = 64, X = 10, Y = 88 };
+    char cur[16], tgt[16];
+    preset_label(cur);
+    init_target_label(tgt);
+    cv_begin(W, H, INK);
+    cv_rect(0, 0, W, H, INK);
+    cv_rect(0, 0, W, 1, GOLD);
+    cv_rect(0, H - 1, W, 1, GOLD);
+    cv_rect(0, 0, 1, H, GOLD);
+    cv_rect(W - 1, 0, 1, H, GOLD);
+    centred(W / 2, 1, &FONT_B, "INITIALIZE", GOLD);
+    cv_rect(8, 17, W - 16, 1, GRID);
+    int lw = text_w(&FONT_XS, cur), rw = text_w(&FONT_XS, tgt);
+    int gap = 6, arrow = 10;
+    int total = lw + gap + arrow + gap + rw;
+    int x = (W - total) / 2;
+    cv_text(x, 18, &FONT_XS, cur, PAPER);
+    int ax = x + lw + gap;
+    cv_rect(ax, 25, arrow - 3, 1, GOLD);
+    cv_line(ax + arrow - 6, 22, ax + arrow - 3, 25, GOLD);
+    cv_line(ax + arrow - 6, 28, ax + arrow - 3, 25, GOLD);
+    cv_text(ax + arrow + gap, 18, &FONT_XS, tgt, PAPER);
+    centred(W / 2, 33, &FONT_XS, "Reset current preset?", PAPER);
+    int aw = text_w(&FONT_XS, "SEL Confirm"), bw = text_w(&FONT_XS, "SAVE Cancel");
+    int sep = 14, bx = (W - (aw + sep + bw)) / 2;
+    cv_text(bx, 48, &FONT_XS, "SEL Confirm", GOLD);
+    cv_text(bx + aw + sep, 48, &FONT_XS, "SAVE Cancel", MUTE);
+    cv_blit(X, Y);
+}
+
 static void pr_draw(unsigned mask)
 {
     if (mask & HEADER)
@@ -1768,4 +1847,6 @@ static void pr_draw(unsigned mask)
         caption();
     if (mask & GRAPH)
         graph_band();
+    if (pr_ui.init_dialog)
+        init_dialog_overlay();
 }

@@ -17,7 +17,8 @@ d = Path(sys.argv[1])
 def palette():
     text = (ROOT / "prisme" / "display.h").read_text()
     out = {}
-    for name in ("INK", "PAPER", "MUTE", "TRACE", "GOLD", "GRID", "DISABLED"):
+    for name in ("INK", "PAPER", "MUTE", "TRACE", "GOLD", "GRID", "DISABLED",
+                 "SEL_DEPTH", "SEL_SOURCE_DIM", "SEL_DEPTH_DIM"):
         m = re.search(r"#define\s+" + name + r"\s+RGB\((\d+),\s*(\d+),\s*(\d+)\)", text)
         assert m, f"missing palette color {name}"
         r, g, b = map(int, m.groups())
@@ -165,11 +166,20 @@ reload_amp = check_amp("response_reload_amp.bin")
 assert diff_count(amp50, reload_amp, (0, 80, 240, 240)) == 0, "reloaded Amp screen changed below top bar"
 
 # P2.3 LFO Rate: four physical columns, source/depth chip, OFF retention and CC.
-def check_lfo(name, focus, route=True, off=False, cc=False):
+def lfo_top_color(role, focus, col):
+    if role == "source":
+        return C["TRACE"] if col == focus else C["SEL_SOURCE_DIM"]
+    if role == "depth":
+        return C["SEL_DEPTH"] if col == focus else C["SEL_DEPTH_DIM"]
+    return C["GOLD"] if col == focus else C["GRID"]
+
+
+def check_lfo(name, focus, role="value", route=True, off=False, cc=False):
     px = load_fb(name)
     for col in range(4):
-        top = count(px, (col * 60 + 1, 176, col * 60 + 59, 178), C["GOLD"])
-        assert (top > 80) if col == focus else (top == 0), f"{name}: L{col+1} focus wrong"
+        top = count(px, (col * 60 + 1, 176, col * 60 + 59, 178),
+                    lfo_top_color(role, focus, col))
+        assert top == 116, f"{name}: L{col+1} {role} top marker wrong ({top})"
         label = count(px, (col * 60 + 2, 180, col * 60 + 58, 196), (C["GOLD"], C["MUTE"]))
         assert label > 10, f"{name}: L{col+1} label missing"
         value = count(px, (col * 60 + 2, 196, col * 60 + 58, 222),
@@ -189,13 +199,13 @@ def check_lfo(name, focus, route=True, off=False, cc=False):
 
 
 lfo_value = check_lfo("lfo_rate_value.bin", 0, route=False)
-lfo_source = check_lfo("lfo_rate_source.bin", 0)
-lfo_depth = check_lfo("lfo_rate_depth.bin", 0)
-lfo_extreme = check_lfo("lfo_rate_extreme.bin", 0)
-lfo_off = check_lfo("lfo_rate_off_kept.bin", 0, off=True)
-lfo_off_depth = check_lfo("lfo_rate_off_depth.bin", 0, off=True)
-lfo_x4 = check_lfo("lfo_rate_x4_cc64.bin", 0, cc=True)
-lfo_reload = check_lfo("lfo_rate_reload_depth.bin", 3, off=True)
+lfo_source = check_lfo("lfo_rate_source.bin", 0, role="source")
+lfo_depth = check_lfo("lfo_rate_depth.bin", 0, role="depth")
+lfo_extreme = check_lfo("lfo_rate_extreme.bin", 0, role="depth")
+lfo_off = check_lfo("lfo_rate_off_kept.bin", 0, role="source", off=True)
+lfo_off_depth = check_lfo("lfo_rate_off_depth.bin", 0, role="depth", off=True)
+lfo_x4 = check_lfo("lfo_rate_x4_cc64.bin", 0, role="source", cc=True)
+lfo_reload = check_lfo("lfo_rate_reload_depth.bin", 3, role="depth", off=True)
 assert diff_count(lfo_value, lfo_source, (0, 176, 240, 240)) > 100, "Rate Value/Source cells identical"
 assert diff_count(lfo_source, lfo_depth, (0, 176, 240, 240)) > 100, "Rate Source/Depth cells identical"
 assert diff_count(lfo_depth, lfo_extreme, (0, 176, 240, 240)) > 50, "signed Rate extremes not drawn"

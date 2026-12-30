@@ -3,14 +3,20 @@ const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 
-const PAGE_URL = process.env.PRISME_HTML
-  ? pathToFileURL(path.resolve(process.env.PRISME_HTML)).href
-  : pathToFileURL(process.cwd() + '/PRISME.html').href;
+const PAGE_FILE = process.env.PRISME_HTML
+  ? path.resolve(process.env.PRISME_HTML)
+  : process.cwd() + '/PRISME.html';
+const PAGE_URL = pathToFileURL(PAGE_FILE).href;
 const SHOT_DIR = process.env.PRISME_SHOT_DIR || 'prisme/build';
 const STORE_KEY = process.env.PRISME_STORE_KEY || 'prisme-emu-store';
 const PRODUCTION_STORE_KEY = 'prisme-emu-store';
 const PROTOTYPE1_STORE_KEY = 'prisme-03-prototype-1-store';
-const LEGACY_STORE_KEYS = [PRODUCTION_STORE_KEY, PROTOTYPE1_STORE_KEY];
+const PROTOTYPE2_STORE_KEY = 'synthe-spree-prototype-2-store';
+const LEGACY_STORE_KEYS = [PRODUCTION_STORE_KEY, PROTOTYPE1_STORE_KEY, PROTOTYPE2_STORE_KEY];
+const HISTORICAL_P2_FILE = path.resolve(__dirname, '..', 'Synthe-Spree-Prototype-2.html');
+// INIT assertions are mandatory by default (P3, Web isolated, any future page);
+// only the historical Prototype 2 page/key is explicitly exempt.
+const REQUIRE_INIT = STORE_KEY !== PROTOTYPE2_STORE_KEY && PAGE_FILE !== HISTORICAL_P2_FILE;
 const VERSION_LABEL = process.env.PRISME_VERSION_LABEL || '03 prototype';
 
 function legacyCollisionInit() {
@@ -111,7 +117,7 @@ function assertV4ManifestPayload(buf, expectedCc) {
       const { context, page, errors, requests, failed } = await open(browser, collisionInit);
       assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
       const guide = await page.locator('.help').innerText();
-      for (const word of ['GLASS, FLINT, MIST and SINE', 'HOME · Perform',
+      const helpWords = ['GLASS, FLINT, MIST and SINE', 'HOME · Perform',
                           'EDIT', 'OSC / PD', 'Filter / Chorus / Plate', 'Cutoff Sources',
                           'Index Control', 'Chorus A (Double)', 'Plate C (22.05 kHz)',
                           'runs after Chorus', 'filters only the wet signal', 'exact Mix 0 bypass',
@@ -119,7 +125,11 @@ function assertV4ManifestPayload(buf, expectedCc) {
                           'K1–K4 edit Attack, Decay, Sustain and Release',
                           'moves the phase focus without changing the sound', 'ADSR/Response',
                           'K1 Velocity', 'K2 Key Follow', 'K1 Amp Velocity',
-                          'Rate Source', 'Rate Depth', '±4 octaves', 'retained on OFF'])
+                          'Rate Source', 'Rate Depth', '±4 octaves', 'retained on OFF'];
+      if (REQUIRE_INIT)
+        helpWords.push('INITIALIZE', '1.5 seconds', 'amber for value', 'turquoise for source',
+                       'light violet for depth');
+      for (const word of helpWords)
         assert(guide.includes(word), 'help missing: ' + word);
       const headerText = await page.locator('header').innerText();
       assert(headerText.includes(VERSION_LABEL), 'help version is not ' + VERSION_LABEL);
@@ -768,6 +778,116 @@ function assertV4ManifestPayload(buf, expectedCc) {
       assert.deepEqual(failed, []);
       assert(requests.every(u => u.startsWith('file:') || u.startsWith('data:')));
       console.log(`Chrome v3 (active_set=${aset}) -> RAM only migration -> SAVE v4 on inactive set ${target} -> reload OK`);
+      await context.close();
+    }
+
+    // ---- 8. P3.2 INITIALIZE current preset: release SAVE, long hold, cancel, SEL confirm, no write until SAVE ----
+    if (REQUIRE_INIT) {
+      const { context, page, errors } = await open(browser);
+      const save = page.getByRole('button', { name: /^SAVE/i });
+      const sel = page.getByRole('button', { name: /^SEL($|,)/ });
+      const selectKnob = page.locator('[aria-label="SELECT"]');
+      const k1 = page.locator('[aria-label="KNOB 1"]');
+      await selectKnob.focus();
+      await page.keyboard.press('ArrowRight'); // HOME Perform -> PM Amount
+      await page.waitForTimeout(150);
+      let b = await bank(page);
+      assert.equal(b.cur.name, 'GLASS   ');
+      assert.equal(b.dirty, 0);
+      const initIndex = b.cur.index0;
+      await k1.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(160);
+      b = await bank(page);
+      assert.equal(b.cur.index0, initIndex + 1, 'K1 edited PM Amount for SAVE test');
+      assert.equal(b.dirty, 1);
+
+      // SAVE short writes on release (not on press).
+      const sbox = await save.boundingBox();
+      await page.mouse.move(sbox.x + sbox.width / 2, sbox.y + sbox.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(120);
+      b = await bank(page);
+      assert.equal(b.storeWrites, 0, 'SAVE press did not write before release');
+      assert.equal(b.dirty, 1);
+      await page.mouse.up();
+      await page.waitForTimeout(900);
+      b = await bank(page);
+      assert(b.storeWrites > 0, 'SAVE release wrote the bank');
+      assert.equal(b.dirty, 0, 'SAVE release cleared dirty');
+      const writesSaved = b.storeWrites;
+
+      // Dirty again, hold 2 s, release, then a fresh SAVE cancels without writing.
+      await k1.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(160);
+      b = await bank(page);
+      const dirtyIndex = b.cur.index0;
+      assert.equal(b.dirty, 1);
+      await page.mouse.move(sbox.x + sbox.width / 2, sbox.y + sbox.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(2000);
+      await page.mouse.up();
+      await page.waitForTimeout(180);
+      await pressHold(page, save); // cancels INITIALIZE; its release must not save
+      await page.waitForTimeout(500);
+      b = await bank(page);
+      assert.equal(b.cur.index0, dirtyIndex, 'cancel kept the current preset');
+      assert.equal(b.dirty, 1, 'cancel did not save or clear dirty');
+      assert.equal(b.storeWrites, writesSaved, 'fresh SAVE cancel wrote nothing');
+
+      // Long hold again, release SAVE, fresh SEL confirms INIT only in RAM (dirty, no write).
+      await page.mouse.move(sbox.x + sbox.width / 2, sbox.y + sbox.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(2000);
+      await page.mouse.up();
+      await page.waitForTimeout(180);
+      await pressHold(page, sel);
+      await page.waitForTimeout(400);
+      b = await bank(page);
+      assert.equal(b.cur.name, 'INIT    ', 'SEL confirmed INIT on the current slot');
+      assert.equal(b.cur.index0, 0, 'current preset reset to INIT defaults');
+      assert.equal(b.dirty, 1, 'INIT marks the bank modified');
+      assert.equal(b.storeWrites, writesSaved, 'INIT confirmation wrote nothing to storage');
+
+      // Reload before short SAVE: the saved GLASS sound returns.
+      await page.reload();
+      await page.click('#go');
+      await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(900);
+      b = await bank(page);
+      assert.equal(b.cur.name, 'GLASS   ', 'INIT not persisted before short SAVE');
+      assert.equal(b.cur.index0, initIndex + 1, 'cancel and INIT wrote nothing before reload');
+      assert.equal(b.dirty, 0);
+
+      // Repeat INIT, then an explicit short SAVE persists it across reload.
+      await selectKnob.focus();
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(150);
+      await page.mouse.move(sbox.x + sbox.width / 2, sbox.y + sbox.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(2000);
+      await page.mouse.up();
+      await page.waitForTimeout(180);
+      await pressHold(page, sel);
+      await page.waitForTimeout(300);
+      await pressHold(page, save);
+      await page.waitForTimeout(900);
+      b = await bank(page);
+      assert.equal(b.cur.name, 'INIT    ');
+      assert.equal(b.cur.index0, 0);
+      assert.equal(b.dirty, 0, 'short SAVE saved INIT');
+      await page.reload();
+      await page.click('#go');
+      await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(900);
+      b = await bank(page);
+      assert.equal(b.cur.name, 'INIT    ', 'INIT survived SAVE and reload');
+      assert.equal(b.cur.index0, 0);
+      assert.equal(b.dirty, 0);
+      assert.deepEqual(b.extcc, [1, 2, 11, 64], 'INIT kept bank CCs unchanged');
+      assert.deepEqual(errors, []);
+      console.log('Chrome P3.2 INIT: release SAVE, long hold, cancel, SEL confirm, dirty/no-write, SAVE/reload OK');
       await context.close();
     }
 

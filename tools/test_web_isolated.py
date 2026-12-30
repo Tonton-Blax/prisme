@@ -35,9 +35,12 @@ def sha(p: Path):
 def protected_state():
     fx = ROOT / "prisme/build/fx-listening"
     fx_files = {p.name: sha(p) for p in sorted(fx.iterdir()) if p.is_file()} if fx.is_dir() else {}
-    return {"PRISME.html": sha(ROOT / "PRISME.html"),
-            "PRISME-sources.zip": sha(ROOT / "PRISME-sources.zip"),
-            "fx-listening": fx_files}
+    pages = ("PRISME.html", "PRISME-03-Prototype-1.html",
+             "Synthe-Spree-Prototype-2.html", "Synthe-Spree-Prototype-3.html")
+    out = {name: sha(ROOT / name) for name in pages}
+    out.update({"PRISME-sources.zip": sha(ROOT / "PRISME-sources.zip"),
+                "fx-listening": fx_files})
+    return out
 
 
 def run(cmd, cwd=None, env=None, timeout=600):
@@ -112,7 +115,7 @@ def main():
 
     after = protected_state()
     assert before == after, f"protected repo artifacts changed: before={before} after={after}"
-    print("[web-isolated] PASS: WASM 44100/48000 OK, Chrome offline OK, root PRISME.html/ZIP/fx-listening unchanged", flush=True)
+    print("[web-isolated] PASS: WASM 44100/48000 OK, Chrome offline OK, root pages/ZIP/fx-listening unchanged", flush=True)
     print(f"[web-isolated] isolated HTML kept at: {html}")
 
 

@@ -1,0 +1,463 @@
+# P3.2 INITIALIZE current preset: short SAVE writes on release (never on press),
+# a 1500 ms SAVE hold opens the English modal without writing, releasing SAVE
+# leaves it open, a fresh SEL press after release confirms once without cycling
+# SEL, fresh SAVE or navigation cancels silently, and confirmation resets only
+# the current slot in RAM (dirty LED) with no flash write until a later short SAVE.
+wait 800
+listen
+expect page 0
+expect row 0
+expect focus 0
+expect param 102
+expect value 86
+expect dirty 0
+expect store_writes 0
+expect store_tries 0
+spin SELECT 1
+wait 20
+expect row 1
+expect param 0
+expect value 32
+expect selstate 0
+expect selstates 4
+
+# --- 1. Short SAVE writes on release, never on press ---
+turn K1 1
+wait 20
+expect value 33
+expect dirty 1
+expect led_save 1
+press SAVE
+wait 40
+expect store_writes 0
+expect store_tries 0
+expect dirty 1
+expect initdialog 0
+release SAVE
+wait 40
+expect store_writes 9
+expect store_tries 9
+expect dirty 0
+expect led_save 0
+said BANK SAVED
+
+# --- 2. Hold below 1500 ms stays short and saves on release ---
+turn K1 1
+wait 20
+expect value 34
+expect dirty 1
+press SAVE
+wait 1400
+expect initdialog 0
+expect store_writes 9
+expect dirty 1
+release SAVE
+wait 50
+expect initdialog 0
+expect store_writes >9
+expect dirty 0
+wait 1300
+shot p32_underlying_34.png
+fbdump p32_underlying_34.bin
+
+# --- 3. 1500 ms hold opens INITIALIZE; release does not write ---
+press SAVE
+wait 1450
+expect initdialog 0
+wait 100
+expect initdialog 1
+expect store_writes >9
+expect dirty 0
+wait 30
+said INITIALIZE 001 GLASS to 001 INIT Reset current preset? SEL Confirm SAVE Cancel
+shot p32_init_glass.png
+fbdump p32_init_glass.bin
+# Notes and MIDI keep working and releasing while the modal is open.
+key 7 down
+wait 80
+expect voices 1
+key 7 up
+wait 800
+expect voices 0
+midi 90 45 64
+wait 40
+expect voices 1
+midi 80 45 00
+wait 700
+expect voices 0
+expect initdialog 1
+release SAVE
+wait 50
+expect initdialog 1
+expect store_writes >9
+expect dirty 0
+said_none
+
+# --- 4. Fresh SAVE cancels, is swallowed, and cannot reopen by holding ---
+press SAVE
+wait 20
+expect initdialog 0
+expect store_writes >9
+expect dirty 0
+wait 1600
+expect initdialog 0
+expect store_writes >9
+release SAVE
+wait 60
+expect initdialog 0
+expect store_writes >9
+expect dirty 0
+expect isinit 0
+shot p32_after_cancel.png
+fbdump p32_after_cancel.bin
+
+# --- 5. Navigation cancels without executing its command ---
+press SAVE
+wait 1550
+expect initdialog 1
+release SAVE
+wait 50
+expect initdialog 1
+turn SELECT 1
+wait 30
+expect initdialog 0
+expect page 0
+expect row 1
+expect selstate 0
+expect store_writes >9
+expect dirty 0
+expect isinit 0
+
+press SAVE
+wait 1550
+expect initdialog 1
+release SAVE
+wait 50
+expect initdialog 1
+tap LFO
+wait 40
+expect initdialog 0
+expect page 0
+expect row 1
+expect store_writes >9
+expect dirty 0
+expect isinit 0
+
+# --- 6. SEL already held cannot confirm; fresh SEL after release confirms once ---
+press SAVE
+wait 1550
+expect initdialog 1
+press SEL
+wait 30
+expect initdialog 1
+release SAVE
+wait 30
+expect initdialog 1
+release SEL
+wait 40
+expect initdialog 1
+expect isinit 0
+expect store_writes >9
+expect dirty 0
+shot p32_init_wait_sel.png
+fbdump p32_init_wait_sel.bin
+press SEL
+wait 20
+expect initdialog 0
+expect isinit 1
+expect dirty 1
+expect led_save 1
+expect snapshot 1
+expect synced 1
+expect store_writes >9
+expect store_tries >9
+expect slot 0
+expect preset 1
+release SEL
+wait 40
+expect selstate 0
+expect source 0
+expect param 0
+expect value 0
+expect page 0
+expect row 1
+wait 1300
+shot p32_confirmed_001.png
+fbdump p32_confirmed_001.bin
+
+# Other presets and CCs are untouched by resetting slot 001.
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+turn PRESET 1
+wait 20
+expect preset 2
+expect name0 70
+expect value 50
+expect isinit 0
+turn PRESET 1
+wait 20
+expect preset 3
+expect name0 77
+expect value 12
+expect isinit 0
+turn PRESET 1
+wait 20
+expect preset 4
+expect name0 83
+expect value 0
+expect isinit 0
+turn PRESET 1
+wait 20
+expect preset 5
+expect name0 73
+expect value 0
+expect isinit 1
+turn PRESET -4
+wait 20
+expect slot 0
+expect preset 1
+expect name0 73
+expect value 0
+expect isinit 1
+expect dirty 1
+
+# --- 7. No flash write yet: reboot restores the last saved (pre-INIT) slot ---
+reboot
+wait 800
+spin SELECT 1
+wait 20
+expect slot 0
+expect preset 1
+expect name0 71
+expect value 34
+expect isinit 0
+expect dirty 0
+expect store_writes >9
+
+# --- 8. INIT works on every factory preset 001..004, each matching 005 INIT ---
+# Each hold + release + fresh SEL resets only the current slot, no flash write.
+press SAVE
+wait 1550
+expect initdialog 1
+release SAVE
+wait 30
+tap SEL
+wait 30
+expect initdialog 0
+expect isinit 1
+expect dirty 1
+expect store_writes >9
+turn PRESET 1
+wait 20
+expect preset 2
+press SAVE
+wait 1550
+expect initdialog 1
+release SAVE
+wait 30
+tap SEL
+wait 30
+expect initdialog 0
+expect isinit 1
+expect store_writes >9
+turn PRESET 1
+wait 20
+expect preset 3
+press SAVE
+wait 1550
+expect initdialog 1
+release SAVE
+wait 30
+tap SEL
+wait 30
+expect initdialog 0
+expect isinit 1
+expect store_writes >9
+turn PRESET 1
+wait 20
+expect preset 4
+press SAVE
+wait 1550
+expect initdialog 1
+shot p32_init_004.png
+fbdump p32_init_004.bin
+release SAVE
+wait 30
+tap SEL
+wait 30
+expect initdialog 0
+expect isinit 1
+expect store_writes >9
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+turn PRESET 1
+wait 20
+expect preset 5
+expect isinit 1
+expect value 0
+spin PRESET -4
+wait 20
+expect preset 1
+expect isinit 1
+reboot
+wait 800
+spin SELECT 1
+wait 20
+expect slot 0
+expect preset 1
+expect name0 71
+expect value 34
+expect isinit 0
+expect dirty 0
+expect store_writes >9
+turn PRESET 3
+wait 20
+expect preset 4
+expect name0 83
+expect isinit 0
+turn PRESET -3
+wait 20
+expect preset 1
+
+# --- 9. Reset 001, keep dirty, then explicit short SAVE persists after reboot ---
+press SAVE
+wait 1550
+expect initdialog 1
+release SAVE
+wait 30
+tap SEL
+wait 30
+expect initdialog 0
+expect isinit 1
+expect dirty 1
+expect led_save 1
+expect store_writes >9
+expect snapshot 1
+expect synced 1
+wait 1300
+shot p32_init_dirty_001.png
+fbdump p32_init_dirty_001.bin
+# Short SAVE: no write at press, writes at release.
+listen
+press SAVE
+wait 40
+expect store_writes >9
+expect dirty 1
+release SAVE
+wait 60
+expect dirty 0
+expect led_save 0
+expect store_writes >9
+said BANK SAVED
+reboot
+wait 800
+spin SELECT 1
+wait 20
+expect slot 0
+expect preset 1
+expect name0 73
+expect value 0
+expect isinit 1
+expect dirty 0
+expect cc1 1
+expect cc2 2
+expect cc3 11
+expect cc4 64
+turn PRESET 1
+wait 20
+expect preset 2
+expect name0 70
+expect value 50
+expect isinit 0
+turn PRESET 1
+wait 20
+expect preset 3
+expect name0 77
+expect value 12
+expect isinit 0
+turn PRESET 1
+wait 20
+expect preset 4
+expect name0 83
+expect value 0
+expect isinit 0
+turn PRESET -3
+wait 20
+expect preset 1
+expect isinit 1
+shot p32_init_saved_001.png
+fbdump p32_init_saved_001.bin
+
+# --- 10. Boundary timing: 1499 ms release saves, 1500 ms release scan opens INITIALIZE
+# without any write, and a SEL pressed on that opening/release frame cannot confirm. ---
+expect store_writes 27
+expect dirty 0
+turn K1 1
+wait 20
+expect value 1
+expect dirty 1
+press SAVE
+wait 1497
+expect initdialog 0
+expect dirty 1
+release SAVE
+wait 50
+expect initdialog 0
+expect dirty 0
+expect value 1
+expect store_writes >27
+expect store_writes 36
+
+# Release on the first scan reaching 1500 ms (last held scan 1499): opens
+# INITIALIZE and writes nothing, even though SAVE is released on that scan.
+turn K1 1
+wait 20
+expect value 2
+expect dirty 1
+press SAVE
+wait 1498
+expect initdialog 0
+expect dirty 1
+release SAVE
+wait 30
+expect initdialog 1
+expect initarmed 1
+expect dirty 1
+expect isinit 0
+expect value 2
+expect store_writes 36
+# Cancel it with a fresh SAVE; that press is swallowed, still no write.
+press SAVE
+wait 20
+expect initdialog 0
+release SAVE
+wait 40
+expect initdialog 0
+expect dirty 1
+expect value 2
+expect store_writes 36
+
+# The same 1500 ms opening/release scan also presses SEL: no immediate confirm,
+# and only a fresh SEL after release can confirm.
+press SAVE
+wait 1498
+expect initdialog 0
+btnonce 2
+release SAVE
+wait 30
+expect initdialog 1
+expect isinit 0
+expect dirty 1
+expect value 2
+expect store_writes 36
+tap SEL
+wait 30
+expect initdialog 0
+expect isinit 1
+expect dirty 1
+expect selstate 0
+expect store_writes 36

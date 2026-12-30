@@ -1,0 +1,300 @@
+# P3.1 SEL role markers: top stroke of the four cells only.
+# Value stays amber, source is turquoise (#5DE8D0), depth is light violet (#C49AFF),
+# bright on focus and dim elsewhere. Also covers SEL+K borrow/return and the
+# unchanged ADSR/Response and GLO Play pages. No DSP or bank writes.
+wait 700
+listen
+
+# ---- EDIT OSC: Ratio / Fine / Level, each Value -> Source -> Depth -> Value ----
+tap EDIT
+wait 20
+expect page 1
+expect row 0
+expect focus 0
+expect param 8
+expect value 3
+expect selstates 3
+shot p31_ratio_value.png
+fbdump p31_ratio_value.bin
+tap SEL
+wait 30
+expect selstate 1
+expect param 250
+expect value 0
+spin K1 5
+wait 20
+expect value 9
+shot p31_ratio_source.png
+fbdump p31_ratio_source.bin
+tap SEL
+wait 30
+expect selstate 2
+expect param 260
+spin K1 12
+wait 20
+expect value 12
+shot p31_ratio_depth.png
+fbdump p31_ratio_depth.bin
+tap SEL
+wait 30
+expect selstate 0
+expect param 8
+expect value 3
+shot p31_ratio_value_return.png
+fbdump p31_ratio_value_return.bin
+
+spin SELECT 1
+wait 20
+expect row 1
+expect selstate 0
+expect param 9
+expect value 0
+shot p31_fine_value.png
+fbdump p31_fine_value.bin
+tap SEL
+wait 30
+expect selstate 1
+expect param 251
+spin K1 5
+wait 20
+expect value 9
+shot p31_fine_source.png
+fbdump p31_fine_source.bin
+tap SEL
+wait 30
+expect selstate 2
+expect param 261
+spin K1 35
+wait 20
+expect value 35
+shot p31_fine_depth.png
+fbdump p31_fine_depth.bin
+tap SEL
+wait 30
+expect selstate 0
+expect param 9
+expect value 0
+shot p31_fine_value_return.png
+fbdump p31_fine_value_return.bin
+
+spin SELECT 1
+wait 20
+expect row 2
+expect selstate 0
+expect param 7
+expect value 76
+shot p31_level_value.png
+fbdump p31_level_value.bin
+tap SEL
+wait 30
+expect selstate 1
+expect param 252
+spin K1 5
+wait 20
+expect value 9
+shot p31_level_source.png
+fbdump p31_level_source.bin
+tap SEL
+wait 30
+expect selstate 2
+expect param 262
+spin K1 -18
+wait 20
+expect value -18
+shot p31_level_depth.png
+fbdump p31_level_depth.bin
+tap SEL
+wait 30
+expect selstate 0
+expect param 7
+expect value 76
+shot p31_level_value_return.png
+fbdump p31_level_value_return.bin
+
+# ---- PM: PM Amount -> PM Source -> Index Control -> Control Depth -> PM Amount ----
+spin SELECT 1
+wait 20
+expect row 3
+expect selstate 0
+expect param 0
+expect value 32
+expect selstates 4
+shot p31_pm_value.png
+fbdump p31_pm_value.bin
+tap SEL
+wait 30
+expect selstate 1
+expect param 1
+expect value 2
+shot p31_pm_source.png
+fbdump p31_pm_source.bin
+tap SEL
+wait 30
+expect selstate 2
+expect param 17
+expect value 13
+shot p31_pm_index_control.png
+fbdump p31_pm_index_control.bin
+tap SEL
+wait 30
+expect selstate 3
+expect param 18
+expect value 100
+shot p31_pm_control_depth.png
+fbdump p31_pm_control_depth.bin
+tap SEL
+wait 30
+expect selstate 0
+expect param 0
+expect value 32
+shot p31_pm_value_return.png
+fbdump p31_pm_value_return.bin
+
+# ---- SEL+K borrow from VALUE: source markers during hold, immediate return on release ----
+spin SELECT -3
+wait 20
+expect row 0
+expect selstate 0
+expect seleff 0
+expect param 8
+shot p31_borrow_before.png
+fbdump p31_borrow_before.bin
+press SEL
+wait 30
+expect selstate 0
+expect seleff 1
+expect param 250
+expect value 9
+# A knob gesture while SEL is held marks the press as a hold, then restores L1.
+spin K1 -5
+wait 20
+expect value 0
+spin K1 5
+wait 20
+expect value 9
+shot p31_borrow_held.png
+fbdump p31_borrow_held.bin
+release SEL
+wait 30
+expect selstate 0
+expect seleff 0
+expect param 8
+expect value 3
+shot p31_borrow_released.png
+fbdump p31_borrow_released.bin
+
+# ---- FX FILTER cutoff routes: base amber -> source turquoise -> depth violet -> base ----
+tap FX
+wait 20
+expect page 3
+expect row 0
+expect focus 0
+expect selstate 0
+expect selstates 3
+turn ALGO 1
+wait 20
+expect focus 1
+shot p31_cutoff_base.png
+fbdump p31_cutoff_base.bin
+tap SEL
+wait 30
+expect selstate 1
+expect param 106
+shot p31_cutoff_source.png
+fbdump p31_cutoff_source.bin
+tap SEL
+wait 30
+expect selstate 2
+expect param 110
+shot p31_cutoff_depth.png
+fbdump p31_cutoff_depth.bin
+tap SEL
+wait 30
+expect selstate 0
+expect param 103
+shot p31_cutoff_base_return.png
+fbdump p31_cutoff_base_return.bin
+
+# ---- LFO Rate: Value -> Source -> signed Depth -> Value ----
+tap LFO
+wait 20
+expect page 5
+expect row 0
+expect focus 1
+turn ALGO -1
+wait 20
+expect focus 0
+expect selstate 0
+expect param 14
+expect value 39
+expect selstates 3
+shot p31_lfo_value.png
+fbdump p31_lfo_value.bin
+tap SEL
+wait 30
+expect selstate 1
+expect param 300
+expect value 0
+spin K1 5
+wait 20
+expect value 9
+shot p31_lfo_source.png
+fbdump p31_lfo_source.bin
+tap SEL
+wait 30
+expect selstate 2
+expect param 310
+spin K1 -25
+wait 20
+expect value -25
+shot p31_lfo_depth.png
+fbdump p31_lfo_depth.bin
+tap SEL
+wait 30
+expect selstate 0
+expect param 14
+expect value 39
+shot p31_lfo_value_return.png
+fbdump p31_lfo_value_return.bin
+
+# ---- Unchanged: ADSR + Response and GLO Play / Amp Velocity ----
+tap ENV
+wait 20
+expect page 4
+expect row 0
+expect selstate 0
+expect focus 0
+shot p31_env_adsr.png
+fbdump p31_env_adsr.bin
+tap SEL
+wait 30
+expect selstate 1
+expect seleff 1
+shot p31_env_response.png
+fbdump p31_env_response.bin
+tap SEL
+wait 30
+expect selstate 0
+expect seleff 0
+shot p31_env_adsr_return.png
+fbdump p31_env_adsr_return.bin
+
+tap GLO
+wait 20
+expect page 6
+expect selstate 0
+expect focus 0
+shot p31_glo_play.png
+fbdump p31_glo_play.bin
+tap SEL
+wait 30
+expect selstate 1
+expect seleff 1
+shot p31_glo_ampvel.png
+fbdump p31_glo_ampvel.bin
+tap SEL
+wait 30
+expect selstate 0
+expect seleff 0
+shot p31_glo_play_return.png
+fbdump p31_glo_play_return.bin

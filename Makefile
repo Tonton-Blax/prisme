@@ -32,6 +32,10 @@ test: host dsp filter play response lfo-rate bank bank3 routes chorus plate casc
 	$(PY) tests/check_splash.py $(OUT)/host
 	$(OUT)/host/prisme_host tests/modui.txt $(OUT)/host
 	$(PY) tests/check_lot12_lcd.py $(OUT)/host
+	$(OUT)/host/prisme_host tests/p31_sel.txt $(OUT)/host
+	$(PY) tests/check_sel_lcd.py $(OUT)/host
+	$(OUT)/host/prisme_host tests/p32_init.txt $(OUT)/host
+	$(PY) tests/check_init_lcd.py $(OUT)/host
 strict: chip
 	$(PY) tools/bench.py
 bench-filter:
