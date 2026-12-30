@@ -52,8 +52,10 @@ int plat_cpu2_wait(void)
 #endif
 
 _Static_assert(sizeof(PatchV3) == 137 && offsetof(PatchV3, msrc) == 97 && offsetof(PatchV3, mdepth) == 109 &&
-               offsetof(PatchV3, fx) == 121, "lot 12 does not change v3 format");
-_Static_assert(sizeof(BankV3) == 17780, "BankV3 RAM size unchanged");
+               offsetof(PatchV3, fx) == 121, "P2.1 keeps exact 137-byte v3 patch prefix");
+_Static_assert(sizeof(PatchV4) == 154 && offsetof(PatchV4, msrc) == 97 && offsetof(PatchV4, mdepth) == 109 &&
+               offsetof(PatchV4, fx) == 121, "PatchV4 keeps v3 msrc/mdepth/fx offsets");
+_Static_assert(sizeof(BankV4) == 19956, "BankV4 RAM size");
 
 static int32_t lr_tick[2 * TICK];
 static int32_t blk_lr[256];

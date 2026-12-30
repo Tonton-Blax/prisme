@@ -8,7 +8,7 @@ OUT=prisme/build
 PRISME_OUTPUT ?= $(OUT)/PRISME.html
 EMU=.upstream/fm1-emu/target/release/fm1-emu
 export FM1B_OPEN_TC=$(CURDIR)/.upstream/llvm/bin
-.PHONY: host web test serve chip strict bank bank3 dsp filter play routes chorus plate cascade cascade-init bench-filter
+.PHONY: host web test serve chip strict bank bank3 dsp filter play response lfo-rate routes chorus plate cascade cascade-init bench-filter
 host:
 	$(BUILD) --host
 web:
@@ -18,9 +18,13 @@ serve: web
 	$(PY) -m http.server 8765 --bind 127.0.0.1 --directory $(OUT)/emu
 chip:
 	$(BUILD)
-test: host dsp filter play bank bank3 routes chorus plate cascade
+test: host dsp filter play response lfo-rate bank bank3 routes chorus plate cascade
 	$(OUT)/host/prisme_host tests/panel.txt $(OUT)/host
 	$(OUT)/host/prisme_host tests/ui.txt $(OUT)/host
+	$(OUT)/host/prisme_host tests/env.txt $(OUT)/host
+	$(OUT)/host/prisme_host tests/response.txt $(OUT)/host
+	$(OUT)/host/prisme_host tests/lfo_rate_ui.txt $(OUT)/host
+	$(PY) tests/check_env_lcd.py $(OUT)/host
 	$(OUT)/host/prisme_host tests/data.txt $(OUT)/host
 	$(OUT)/host/prisme_host tests/presets.txt $(OUT)/host
 	$(PY) tests/check_lcd_presets.py $(OUT)/host
@@ -54,6 +58,18 @@ play:
 	mkdir -p $(OUT)/host
 	$(CC) -std=c99 -DPLAT_HOST -DFM1B_CPU2=1 -O2 -ffp-contract=off -Wall -Wextra -Werror -Iprisme -I$(BASE)/include tests/play.c -lm -o $(OUT)/host/play
 	$(OUT)/host/play
+response:
+	mkdir -p $(OUT)/host
+	$(CC) -std=c99 -DPLAT_HOST -DFM1B_CPU2=1 -O2 -ffp-contract=off -Wall -Wextra -Werror -Iprisme -I$(BASE)/include tests/response.c -lm -o $(OUT)/host/response_c2
+	$(OUT)/host/response_c2
+	$(CC) -std=c99 -DPLAT_HOST -O2 -ffp-contract=off -Wall -Wextra -Werror -Iprisme -I$(BASE)/include tests/response.c -lm -o $(OUT)/host/response_1
+	$(OUT)/host/response_1
+lfo-rate:
+	mkdir -p $(OUT)/host
+	$(CC) -std=c99 -DPLAT_HOST -DFM1B_CPU2=1 -O2 -ffp-contract=off -Wall -Wextra -Werror -Iprisme -I$(BASE)/include tests/lfo_rate.c -lm -o $(OUT)/host/lfo_rate_c2
+	$(OUT)/host/lfo_rate_c2
+	$(CC) -std=c99 -DPLAT_HOST -O2 -ffp-contract=off -Wall -Wextra -Werror -Iprisme -I$(BASE)/include tests/lfo_rate.c -lm -o $(OUT)/host/lfo_rate_1
+	$(OUT)/host/lfo_rate_1
 routes:
 	mkdir -p $(OUT)/host
 	$(CC) -std=c99 -DPLAT_HOST -DFM1B_CPU2=1 -O2 -ffp-contract=off -Wall -Wextra -Werror -Iprisme -I$(BASE)/include tests/routes.c -lm -o $(OUT)/host/routes_c2

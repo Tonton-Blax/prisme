@@ -1,0 +1,283 @@
+# P2.2 response UI: ENV ADSR <-> Response and GLO Play <-> Amp Velocity.
+wait 700
+listen
+tap ENV
+wait 30
+expect page 4
+expect row 0
+expect selstates 2
+expect selstate 0
+expect source 0
+expect param 10
+expect value 4
+expect dim_sel 1
+# Brief SEL enters Response; K1/K2 are the selected envelope's signed controls.
+tap SEL
+wait 40
+expect selstate 1
+expect source 1
+expect focus 0
+expect param 270
+expect value 0
+expect envvel1 0
+expect envkey1 0
+said 001 GLASS ENV Response Velocity E1 0 %
+shot response_e1_zero.png
+fbdump response_e1_zero.bin
+# Signed endpoints, acceleration clamp and exact stop at zero on a sign crossing.
+spin K1 100
+wait 80
+expect envvel1 100
+spin K1 100
+wait 80
+expect envvel1 100
+spin K1 -200
+wait 80
+expect envvel1 0
+spin K1 -100
+wait 80
+expect envvel1 -100
+spin K1 50
+wait 80
+expect envvel1 -50
+spin K1 100
+wait 80
+expect envvel1 0
+spin K1 -25
+wait 80
+expect envvel1 -25
+# Held SEL is fine edit, not a sub-page toggle.
+press SEL
+turn K1 1
+release SEL
+wait 30
+expect envvel1 -24
+expect selstate 1
+expect source 1
+spin K1 24
+wait 80
+expect envvel1 0
+spin K1 100
+wait 80
+expect envvel1 100
+spin K2 -100
+wait 80
+expect envkey1 -100
+expect focus 1
+expect param 280
+expect value -100
+said 001 GLASS ENV Response Key Follow E1 -100 %
+# K3/K4 are inactive: no focus change, value write or crossed envelope edit.
+expect snapshot 1
+spin K3 50
+wait 30
+expect focus 1
+expect envvel1 100
+expect envkey1 -100
+expect envvel2 0
+expect envkey2 0
+spin K4 -50
+wait 30
+expect focus 1
+expect envvel1 100
+expect envkey1 -100
+expect snapshot 1
+# ALGORITHM wraps only across the two active Response cells.
+spin ALGO 1
+wait 30
+expect focus 0
+expect param 270
+shot response_e1_velocity.png
+fbdump response_e1_velocity.bin
+spin ALGO -1
+wait 30
+expect focus 1
+expect param 280
+shot response_e1_key.png
+fbdump response_e1_key.bin
+spin ALGO 1
+wait 30
+expect focus 0
+# SELECT keeps Response and changes only the destination envelope.
+spin SELECT 1
+wait 30
+expect row 1
+expect selstate 1
+expect source 1
+expect param 271
+expect value 0
+said 001 GLASS ENV Response Velocity E2 0 %
+shot response_e2.png
+fbdump response_e2.bin
+spin K1 -50
+wait 80
+expect envvel2 -50
+expect envvel1 100
+spin K2 75
+wait 80
+expect envkey2 75
+expect envkey1 -100
+spin SELECT -1
+wait 30
+expect row 0
+expect selstate 1
+expect param 280
+spin SELECT -1
+wait 30
+expect row 3
+expect selstate 1
+expect param 283
+spin SELECT 1
+wait 30
+expect row 0
+expect selstate 1
+expect param 280
+# Brief SEL returns to the same envelope's ADSR page without losing its values.
+tap SEL
+wait 40
+expect selstate 0
+expect source 0
+expect row 0
+expect param 11
+expect env1a 4
+expect envvel1 100
+expect envkey1 -100
+tap SEL
+wait 40
+expect selstate 1
+expect param 280
+# SEL+PRESETS keeps Response latched and never toggles it on release.
+press SEL
+turn PRESET 1
+release SEL
+wait 40
+expect slot 16
+expect preset 17
+expect selstate 1
+expect source 1
+expect row 0
+expect param 280
+expect value 0
+spin PRESET -16
+wait 30
+expect slot 0
+expect selstate 1
+expect envvel1 100
+expect envkey1 -100
+expect envvel2 -50
+expect envkey2 75
+# GLO Play has its own brief-SEL Amp Velocity sub-page.
+tap GLO
+wait 30
+expect page 6
+expect selstates 2
+expect selstate 0
+expect dim_sel 1
+tap SEL
+wait 40
+expect selstate 1
+expect source 1
+expect focus 0
+expect param 290
+expect value 100
+expect ampvel 100
+said 001 GLASS GLO PLAY Amp Velocity 100 %
+shot response_amp_100.png
+fbdump response_amp_100.bin
+spin K1 -50
+wait 80
+expect ampvel 50
+expect value 50
+expect snapshot 1
+said 001 GLASS GLO PLAY Amp Velocity 50 %
+shot response_amp_50.png
+fbdump response_amp_50.bin
+# K2..K4 and ALGORITHM cannot leave the single active Amp cell.
+spin K2 25
+wait 30
+expect focus 0
+expect ampvel 50
+spin K3 25
+wait 30
+expect focus 0
+expect ampvel 50
+spin K4 25
+wait 30
+expect focus 0
+expect ampvel 50
+spin ALGO 1
+wait 30
+expect focus 0
+spin ALGO -1
+wait 30
+expect focus 0
+# Fine edit and return to the ordinary Play controls.
+press SEL
+turn K1 1
+release SEL
+wait 30
+expect ampvel 51
+expect selstate 1
+spin K1 -1
+wait 80
+expect ampvel 50
+tap SEL
+wait 40
+expect selstate 0
+expect source 0
+expect focus 0
+expect param 114
+expect cell0 0
+expect ampvel 50
+# SAVE/reload preserves all response fields; first accesses reset to ADSR/Play.
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 700
+expect envvel1 100
+expect envkey1 -100
+expect envvel2 -50
+expect envkey2 75
+expect ampvel 50
+tap ENV
+wait 30
+expect row 0
+expect selstate 0
+expect param 10
+tap SEL
+wait 40
+expect selstate 1
+expect focus 0
+expect param 270
+expect value 100
+shot response_reload_e1.png
+fbdump response_reload_e1.bin
+spin SELECT 1
+wait 30
+expect row 1
+expect selstate 1
+expect param 271
+expect value -50
+expect cell0 -50
+expect cell1 75
+listen
+where
+wait 40
+said 001 GLASS ENV Response Velocity E2 -50 %
+shot response_reload_e2.png
+fbdump response_reload_e2.bin
+tap GLO
+wait 30
+expect page 6
+expect selstate 0
+expect ampvel 50
+tap SEL
+wait 40
+expect selstate 1
+expect focus 0
+expect param 290
+expect value 50
+said 001 GLASS GLO PLAY Amp Velocity 50 %
+shot response_reload_amp.png
+fbdump response_reload_amp.bin

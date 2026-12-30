@@ -299,15 +299,15 @@ report = json.loads((work / 'bench.json').read_text())
 peak = max(memoryview((work / 'test.raw').read_bytes()).cast('h'))
 # pr_ui offsets pinned by _Static_assert in app.c: screen 0, slot 64 (16*4), dirty 68 (17*4),
 # source 72 (18*4), glo_last 88 (22*4), sel_state 216 (54*4).
-# bank (BankV3): GroupObj group[0] header (16 B) then 16 PatchV3 of 137 bytes
-# (v[76] + g[21] exact v2 prefix at 0..96, fx at +121).
+# bank (BankV4): GroupObjV4 group[0] header (16 B) then 16 PatchV4 of 154 bytes
+# (v3 137-byte prefix unchanged: v[76] + g[21] at 0..96, fx at +121).
 ui = syms['pr_ui']
 bank = syms['bank']
-PATCH3 = 137
+PATCH4 = 154
 G_OFF = 76
 FX_OFF = 121
 CUT2_DEPTH = 10
-slot2 = 16 + 2 * PATCH3
+slot2 = 16 + 2 * PATCH4
 checks = {
     'slot': i32('pr_ui', 64),
     'dirty': i32('pr_ui', 68),

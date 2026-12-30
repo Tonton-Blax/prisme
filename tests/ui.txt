@@ -605,7 +605,7 @@ wait 20
 expect selstate 0
 expect value 36
 
-# ---- ENV/LFO and GLO pages: five SELECT lines, contextual disabling ----
+# ---- ENV (four envelope destinations), LFO and GLO pages; contextual disabling ----
 reboot
 wait 300
 tap GLO
@@ -677,8 +677,12 @@ expect cell0 1
 tap ENV
 wait 20
 expect page 4
+expect row 0
+expect focus 0
+expect param 10
 wait 30
 shot env_normal.png
+fbdump env_normal.bin
 tap GLO
 wait 20
 expect page 7
@@ -691,8 +695,12 @@ wait 30
 shot glo_sound_snappy.png
 tap ENV
 wait 20
+expect row 0
+expect focus 1
+expect param 11
 wait 30
 shot env_snappy.png
+fbdump env_snappy.bin
 tap GLO
 wait 20
 expect page 7
@@ -704,8 +712,12 @@ wait 30
 shot glo_sound_analog.png
 tap ENV
 wait 20
+expect row 0
+expect focus 1
+expect param 11
 wait 30
 shot env_analog.png
+fbdump env_analog.bin
 tap LFO
 wait 20
 expect page 5
@@ -817,7 +829,8 @@ expect cell0 0
 expect cell1 0
 expect cell2 0
 expect cell3 0
-expect dim_sel 0
+expect dim_sel 1
+expect selstates 2
 spin K2 1
 wait 70
 expect cell1 1
@@ -1066,7 +1079,7 @@ expect led_edit 1
 expect led_fx 0
 tap ENV
 wait 40
-said Attack
+said 001 GLASS ENV Attack E1 2 ms
 tap LFO
 wait 40
 said Rate

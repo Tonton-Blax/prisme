@@ -42,6 +42,7 @@ expect param 0
 key 7 up
 tap ENV
 turn SELECT 2
+expect row 2
 turn K3 5
 expect focus 2
 expect param 12
@@ -112,9 +113,12 @@ expect value 11
 # Each page remembers its parameter. HOME always returns to Perform.
 tap ENV
 turn SELECT 3
+expect row 3
 tap LFO
 tap ENV
-expect param 13
+expect row 3
+expect focus 0
+expect param 10
 tap HOME
 expect row 0
 expect param 102

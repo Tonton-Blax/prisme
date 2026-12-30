@@ -426,12 +426,12 @@ def build_and_run(model, value):
                       peak=peak, cpu2=tag)
         # RAM probes (offsets follow the structs in app.c / engine.c / engine.h):
         # pr_ui screen 0, slot 64 (16*4), dirty 68 (17*4), glo_last 88 (22*4);
-        # BankV3 slot 2 at 16 + 2*137 = 290 (GroupObj.h 16 B + 2 PatchV3 of 137 B),
-        # g[] at +76, INDEX at +0, CUT2_DEPTH at +10;
+        # BankV4 slot 2 at 16 + 2*154 = 324 (GroupObjV4.h 16 B + 2 PatchV4 of 154 B),
+        # v3 prefix unchanged: g[] at +76, INDEX at +0, CUT2_DEPTH at +10;
         # syn x 500, bend 516, pmmodsrc 416, pmmod 432, f_tsrc 664,
         # f_tdepth 680, f_cutoff (smoothed current cutoff)/f_res/f_drive 696, f_src 708, f_depth 724,
         # spread_t 740, play_mode 744.
-        patch = 16 + 2 * 137
+        patch = 16 + 2 * 154
         checks = {
             "slot": i32("pr_ui", 64),
             "dirty": i32("pr_ui", 68),

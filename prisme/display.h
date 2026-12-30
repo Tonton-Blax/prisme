@@ -15,6 +15,7 @@ static const char *const m_labels[] = {"M1", "M2", "M3", "M4"};
 static const char *const x_labels[] = {"X1", "X2", "X3", "X4"};
 static const char *const diag_labels[] = {"BLOCK", "PEAK", "XRUN", "MASTER"};
 static const char *const stage_labels[] = {"A", "D", "S", "R"};
+static const char *const env_phase_labels[] = {"ATTACK", "DECAY", "SUSTAIN", "RELEASE"};
 static const char *const fx_labels[] = {
     "Chorus Rate", "Chorus Depth", "Chorus Width", "Chorus Mix",
     "Plate Size", "Plate Decay", "Plate Tone", "Plate Mix"
@@ -129,6 +130,16 @@ static const char *screen_title(int s)
 }
 static const char *item_label(Item it)
 {
+    if (it.kind == IT_ENV_VEL)
+        return "Velocity";
+    if (it.kind == IT_ENV_KEY)
+        return "Key Follow";
+    if (it.kind == IT_AMP_VEL)
+        return "Amp Velocity";
+    if (it.kind == IT_LFO_RSRC)
+        return "Rate Source";
+    if (it.kind == IT_LFO_RDEPTH)
+        return "Rate Depth";
     if (it.kind == IT_FX)
         return fx_labels[clamp(it.idx, 0, FX_PARAMS - 1)];
     if (it.kind == IT_MSRC)
@@ -224,13 +235,21 @@ static const char *item_label(Item it)
 static const char *cell_title(Item it, int col)
 {
     col &= 3;
+    if (it.kind == IT_ENV_VEL)
+        return "VELOCITY";
+    if (it.kind == IT_ENV_KEY)
+        return "KEY FOLLOW";
+    if (it.kind == IT_AMP_VEL)
+        return "AMP VELOCITY";
+    if (it.kind == IT_LFO_RSRC || it.kind == IT_LFO_RDEPTH)
+        return l_labels[col];
     if (it.kind == IT_FX)
         return fx_cell[clamp(it.idx, 0, FX_PARAMS - 1)];
     if (it.kind == IT_MSRC || it.kind == IT_MDEPTH)
         return op_labels[col];
     if (it.kind == IT_V) {
         if (it.idx >= ATTACK && it.idx <= RELEASE)
-            return e_labels[col];
+            return env_phase_labels[col];
         if (it.idx == RATE || it.idx == SHAPE || it.idx == RESET)
             return l_labels[col];
         return op_labels[col];
@@ -281,10 +300,15 @@ static void item_text(Item it, char *v, char *u)
 {
     int x = item_raw(it);
     u[0] = 0;
-    if (it.kind == IT_MSRC) {
+    if (it.kind == IT_MSRC || it.kind == IT_LFO_RSRC) {
         txt_copy(v, source_name(x));
         if (x >= X1 && x <= X4)
             cc_text(u, bank.extcc[x - X1]);
+        return;
+    }
+    if (it.kind == IT_LFO_RDEPTH) {
+        number(v, x, 1, 0);
+        txt_copy(u, "%");
         return;
     }
     if (it.kind == IT_MDEPTH) {
@@ -292,8 +316,13 @@ static void item_text(Item it, char *v, char *u)
         txt_copy(u, it.idx == MSRC_RATIO ? "ST" : it.idx == MSRC_FINE ? "ct" : "%");
         return;
     }
-    if (it.kind == IT_FX) {
+    if (it.kind == IT_FX || it.kind == IT_AMP_VEL) {
         number(v, x, 0, 0);
+        txt_copy(u, "%");
+        return;
+    }
+    if (it.kind == IT_ENV_VEL || it.kind == IT_ENV_KEY) {
+        number(v, x, 1, 0);
         txt_copy(u, "%");
         return;
     }
@@ -433,7 +462,7 @@ static void cell_value(Item it, int col, char *main, char *bottom)
     char v[16], u[12];
     item_text(it, v, u);
     main[0] = bottom[0] = 0;
-    if (it.kind == IT_MSRC) {
+    if (it.kind == IT_MSRC || it.kind == IT_LFO_RSRC) {
         txt_copy(main, v);
         if (u[0] == 'C' && u[1] == 'C')
             txt_copy(bottom, u);
@@ -441,7 +470,8 @@ static void cell_value(Item it, int col, char *main, char *bottom)
             txt_cat(main, u);
         return;
     }
-    if (it.kind == IT_MDEPTH) {
+    if (it.kind == IT_MDEPTH || it.kind == IT_ENV_VEL || it.kind == IT_ENV_KEY ||
+        it.kind == IT_AMP_VEL || it.kind == IT_LFO_RDEPTH) {
         txt_copy(main, v);
         if (u[0]) {
             txt_cat(main, " ");
@@ -503,9 +533,10 @@ static void cell_value(Item it, int col, char *main, char *bottom)
 static int item_bar(Item it, int col, int bottom_used)
 {
     if (bottom_used || it.kind == IT_BEND || it.kind == IT_EXTCC || it.kind == IT_DIAG ||
-        it.kind == IT_MSRC)
+        it.kind == IT_MSRC || it.kind == IT_LFO_RSRC)
         return 0;
-    if (it.kind == IT_MDEPTH || it.kind == IT_FX)
+    if (it.kind == IT_MDEPTH || it.kind == IT_FX || it.kind == IT_ENV_VEL ||
+        it.kind == IT_ENV_KEY || it.kind == IT_AMP_VEL || it.kind == IT_LFO_RDEPTH)
         return 1;
     if (it.kind == IT_V)
         return !(it.idx == PM_SRC || it.idx == PD_SRC || it.idx == PM_MOD_SRC || it.idx == WAVE_A || it.idx == WAVE_B ||
@@ -589,6 +620,17 @@ static void heading(void)
         for (int j = 0; j < cnt; j++)
             cv_rect(x + 5 + 12 * j, 10, 9, 3, j == active ? GOLD : GRID);
         dots_right = x + 5 + 12 * cnt;
+    } else if (s == S_ENV) {
+        x = cv_text(x, 4, &FONT_XS, "ENV", GOLD) + 8;
+        for (int j = 0; j < 4; j++) {
+            int tx = x;
+            x = cv_text(x, 4, &FONT_XS, e_labels[j], j == active ? GOLD : MUTE);
+            if (j == active)
+                cv_rect(tx, 19, x - tx, 2, GOLD);
+            x += 8;
+        }
+        dots_right = x - 8;
+        cnt = 0; /* E1..E4 tabs show the destination; columns remain phases. */
     } else {
         x = cv_text(x, 4, &FONT_XS, screen_title(s), GOLD) + 4;
         if (screen_is_glo(s)) {
@@ -605,7 +647,15 @@ static void heading(void)
     hint[0] = 0;
     uint16_t hc = MUTE;
     int nst = row_sel_states(s, r);
-    if (nst > 0) {
+    if (s == S_ENV) {
+        txt_copy(hint, eff_sel_state() ? "RESPONSE" : "ADSR");
+        if (eff_sel_state())
+            hc = GOLD;
+    } else if (s == S_G_PLAY) {
+        txt_copy(hint, eff_sel_state() ? "AMP VEL" : "PLAY");
+        if (eff_sel_state())
+            hc = GOLD;
+    } else if (nst > 0) {
         int k = eff_sel_state() + 1;
         txt_copy(hint, "SEL ");
         int p = 0;
@@ -1163,6 +1213,53 @@ static void graph_glo_dsp(void)
         cv_rect(58, y + 3, 168 * v / 100, 6, k == 2 && v ? GOLD : TRACE);
     }
 }
+static void response_graph_label(const char *label)
+{
+    int w = text_w(&FONT_XS, label);
+    cv_rect(12, 1, w + 4, 15, INK);
+    cv_text(14, 2, &FONT_XS, label, MUTE);
+}
+static void graph_response(void)
+{
+    graph_grid();
+    int s = pr_ui.screen;
+    int key_follow = s == S_ENV && pr_ui.focus == 1;
+    int sens = item_raw(selected_item());
+    float a = clamp(sens, -100, 100) * .01f;
+    if (key_follow) {
+        /* Horizontal: C3..C5. Vertical: log2(duration multiplier), +/-2 octaves. */
+        cv_rect(120, 10, 1, 49, GRID);
+        cv_rect(10, 34, 220, 1, GRID);
+        int old = 0;
+        for (int x = 0; x <= 220; x++) {
+            float note = (x - 110) * (24.f / 110.f);
+            float log2_time = clamp(-(note * (1.f / 12.f)) * a, -2.f, 2.f);
+            int y = 34 - (int)(log2_time * 12.f + (log2_time >= 0.f ? .5f : -.5f));
+            if (x)
+                cv_line(x + 9, old, x + 10, y, GOLD);
+            old = y;
+        }
+        cv_rect(118, 32, 5, 5, GOLD);
+        response_graph_label("KEY > TIME");
+        return;
+    }
+    if (s == S_G_PLAY)
+        a = clamp(sens, 0, 100) * .01f;
+    cv_rect(10, 10, 220, 1, GRID);
+    cv_rect(10, 58, 220, 1, GRID);
+    int old = 0;
+    for (int x = 0; x <= 220; x++) {
+        float v = x * (1.f / 220.f);
+        float gain = a > 0.f ? 1.f + a * (v - 1.f) : a < 0.f ? 1.f + a * v : 1.f;
+        int y = 58 - (int)(gain * 48.f + .5f);
+        if (x)
+            cv_line(x + 9, old, x + 10, y, GOLD);
+        old = y;
+    }
+    cv_rect(228, old - 1, 3, 3, GOLD);
+    response_graph_label(s == S_G_PLAY ? "AMP > GAIN" : "VEL > GAIN");
+}
+
 static void graph_band(void)
 {
     int s = pr_ui.screen, r = pr_ui.row[s], i = pr_ui.focus & 3;
@@ -1193,9 +1290,24 @@ static void graph_band(void)
             cv_text(231 - mw - 1, 2, &FONT_XS, chip, CURRENT.msrc[rk][i] != NONE ? TRACE : MUTE);
         }
     } else if (s == S_ENV) {
-        graph_env(CURRENT.g[ENV_MODE], i, r, 0);
+        if (response_subpage(s))
+            graph_response();
+        else
+            graph_env(CURRENT.g[ENV_MODE], r, i, 1);
     } else if (s == S_LFO) {
         graph_lfo(i);
+        if (r == 0 && eff_sel_state() != 0) {
+            int src = CURRENT.lfo_rsrc[i], dep = CURRENT.lfo_rdepth[i];
+            char chip[24], nb[12];
+            txt_copy(chip, source_name(src));
+            txt_cat(chip, " ");
+            number(nb, dep, 1, 0);
+            txt_cat(chip, nb);
+            txt_cat(chip, "%");
+            int mw = text_w(&FONT_XS, chip);
+            cv_rect(231 - mw - 5, 2, mw + 9, 15, INK);
+            cv_text(231 - mw - 1, 2, &FONT_XS, chip, src != NONE ? TRACE : MUTE);
+        }
     } else if (s == S_FILTER) {
         graph_filter(eff_sel_state() != 0, 1);
     } else if (s == S_FX_CHORUS) {
@@ -1203,7 +1315,10 @@ static void graph_band(void)
     } else if (s == S_FX_PLATE) {
         graph_fx_bars(0);
     } else if (s == S_G_PLAY) {
-        graph_glo_play(i);
+        if (response_subpage(s))
+            graph_response();
+        else
+            graph_glo_play(i);
     } else if (s == S_G_SOUND) {
         graph_glo_sound(i);
     } else if (s == S_G_BEND) {
@@ -1385,25 +1500,53 @@ static void caption(void)
         cv_text(10, 7, &FONT_B, line, PAPER);
         cv_text(231 - text_w(&FONT_B, "K1-K4"), 7, &FONT_B, "K1-K4", MUTE);
     } else if (s == S_ENV) {
-        cv_text(10, 7, &FONT_B, e_labels[i], GOLD);
-        for (int k = 0; k < 4; k++)
-            centred(58 + k * 23, 7, &FONT_B, stage_labels[k], r == k ? GOLD : MUTE);
-        const char *mn = CURRENT.g[ENV_MODE] == ENV_SNAPPY ? "SNAPPY"
-                         : CURRENT.g[ENV_MODE] == ENV_ANALOG ? "ANALOG" : "NORMAL";
-        cv_text(231 - text_w(&FONT_B, mn), 7, &FONT_B, mn, MUTE);
+        int x = cv_text(10, 7, &FONT_B, e_labels[r], GOLD);
+        if (response_subpage(s)) {
+            cv_text(x + 8, 7, &FONT_B, "RESPONSE", PAPER);
+            hint_right("K3/K4 OFF", DISABLED);
+        } else {
+            for (int k = 0; k < 4; k++)
+                centred(58 + k * 23, 7, &FONT_B, stage_labels[k], i == k ? GOLD : MUTE);
+            const char *mn = CURRENT.g[ENV_MODE] == ENV_SNAPPY ? "SNAPPY"
+                             : CURRENT.g[ENV_MODE] == ENV_ANALOG ? "ANALOG" : "NORMAL";
+            cv_text(231 - text_w(&FONT_B, mn), 7, &FONT_B, mn, MUTE);
+        }
     } else if (s == S_LFO) {
-        char rt[12], ru[8];
-        cv_text(10, 7, &FONT_B, l_labels[i], GOLD);
-        int x = cv_text(50, 7, &FONT_B, waves[clamp(CURRENT.v[SHAPE][i], 0, 3)], PAPER);
-        cv_text(x + 16, 7, &FONT_B, CURRENT.v[RESET][i] ? "NOTE" : "FREE", MUTE);
-        number(rt, rate_centi(CURRENT.v[RATE][i]), 0, 2);
-        txt_copy(ru, " Hz");
-        cv_text(231 - text_w(&FONT_B, rt) - text_w(&FONT_B, ru), 7, &FONT_B, rt, MUTE);
-        cv_text(231 - text_w(&FONT_B, ru), 7, &FONT_B, ru, MUTE);
+        int st = eff_sel_state();
+        if (r == 0 && st != 0) {
+            int src = CURRENT.lfo_rsrc[i], dep = CURRENT.lfo_rdepth[i];
+            int x = cv_text(10, 1, &FONT_B, l_labels[i], GOLD);
+            x = cv_text(x + 8, 1, &FONT_B, source_name(src), src != NONE ? TRACE : MUTE);
+            char depth[16];
+            number(depth, dep, 1, 0);
+            txt_cat(depth, " %");
+            cv_text(x + 8, 1, &FONT_B, depth, PAPER);
+            const char *hint = st == 1 ? "K:SOURCE" : "K:DEPTH";
+            cv_text(231 - text_w(&FONT_XS, hint), 17, &FONT_XS, hint, MUTE);
+            if (src == NONE) {
+                cv_text(10, 17, &FONT_XS, "OFF (kept)", MUTE);
+            } else if (src >= X1 && src <= X4) {
+                char cc[8];
+                cc_text(cc, bank.extcc[src - X1]);
+                cv_text(10, 17, &FONT_XS, cc, TRACE);
+            }
+        } else {
+            char rt[12], ru[8];
+            cv_text(10, 7, &FONT_B, l_labels[i], GOLD);
+            int x = cv_text(50, 7, &FONT_B, waves[clamp(CURRENT.v[SHAPE][i], 0, 3)], PAPER);
+            cv_text(x + 16, 7, &FONT_B, CURRENT.v[RESET][i] ? "NOTE" : "FREE", MUTE);
+            number(rt, rate_centi(CURRENT.v[RATE][i]), 0, 2);
+            txt_copy(ru, " Hz");
+            cv_text(231 - text_w(&FONT_B, rt) - text_w(&FONT_B, ru), 7, &FONT_B, rt, MUTE);
+            cv_text(231 - text_w(&FONT_B, ru), 7, &FONT_B, ru, MUTE);
+        }
     } else if (s == S_G_PLAY) {
         Item it = selected_item();
         char msg[24];
-        if (!item_enabled(it)) {
+        if (response_subpage(s)) {
+            cv_text(9, 7, &FONT_B, "AMP VELOCITY", PAPER);
+            hint_right("K2-K4 OFF", DISABLED);
+        } else if (!item_enabled(it)) {
             txt_copy(msg, it.kind == IT_G && it.idx == STEAL_MODE ? "STEAL: POLY ONLY" : "MONO ONLY");
             cv_text(9, 7, &FONT_B, msg, DISABLED);
         } else if (i == 0) {
@@ -1419,7 +1562,8 @@ static void caption(void)
             txt_copy(msg, CURRENT.g[GLIDE] ? "PITCH GLIDE" : "NO GLIDE");
             cv_text(9, 7, &FONT_B, msg, MUTE);
         }
-        hint_right("TURN=CELL", MUTE);
+        if (!response_subpage(s))
+            hint_right("TURN=CELL", MUTE);
     } else if (s == S_G_SOUND) {
         Item it = selected_item();
         char msg[24];
@@ -1514,6 +1658,45 @@ static void dial(int col)
     cv_blit(col * 60, 176);
 }
 
+static void wide_dial(int slot, int x, int w, const char *label)
+{
+    int focus = pr_ui.focus == slot;
+    Item it = cell_item(slot);
+    char main[24], bottom[12];
+    cell_value(it, slot, main, bottom);
+    cv_begin(w, 64, INK);
+    cv_rect(1, 0, w - 2, 64, focus ? RGB(53, 42, 24) : LAYER);
+    cv_rect(1, 0, w - 2, 2, focus ? GOLD : GRID);
+    centred(w / 2, 4, &FONT_XS, label, focus ? GOLD : MUTE);
+    const felucca_font_t *vf = &FONT_M;
+    if (text_w(vf, main) > w - 16)
+        vf = &FONT_B;
+    if (text_w(vf, main) > w - 16)
+        vf = &FONT_XS;
+    centred(w / 2, vf == &FONT_M ? 19 : 23, vf, main, focus ? GOLD : PAPER);
+    int lo, hi, value = item_raw(it);
+    item_range(it, &lo, &hi);
+    int left = 12, width = w - 24, range = hi - lo;
+    if (range > 0) {
+        int zero = left + (0 - lo) * width / range;
+        int pos = left + (value - lo) * width / range;
+        cv_rect(left, 53, width, 2, GRID);
+        cv_rect(pos < zero ? pos : zero, 53, (pos < zero ? zero - pos : pos - zero) + 1, 2,
+                focus ? GOLD : MUTE);
+        cv_rect(pos - 1, 51, 3, 6, focus ? GOLD : PAPER);
+    }
+    cv_blit(x, 176);
+}
+static void response_dials(void)
+{
+    if (pr_ui.screen == S_ENV) {
+        wide_dial(0, 0, 120, "K1 VELOCITY");
+        wide_dial(1, 120, 120, "K2 KEY FOLLOW");
+    } else {
+        wide_dial(0, 0, 240, "K1 AMP VELOCITY");
+    }
+}
+
 static void announce_screen(char *out, int cap)
 {
     char v[16], u[12];
@@ -1524,11 +1707,17 @@ static void announce_screen(char *out, int cap)
     ADD(" ");
     ADD(screen_title(pr_ui.screen));
     ADD(" ");
+    if (pr_ui.screen == S_ENV && response_subpage(S_ENV))
+        ADD("Response ");
     ADD(item_label(it));
     ADD(" ");
-    if (it.kind == IT_V || it.kind == IT_MSRC || it.kind == IT_MDEPTH) {
+    if (it.kind == IT_ENV_VEL || it.kind == IT_ENV_KEY)
+        ADD(e_labels[it.col & 3]);
+    else if (it.kind == IT_LFO_RSRC || it.kind == IT_LFO_RDEPTH)
+        ADD(l_labels[it.col & 3]);
+    else if (it.kind == IT_V || it.kind == IT_MSRC || it.kind == IT_MDEPTH) {
         if (it.kind == IT_V && it.idx >= ATTACK && it.idx <= RELEASE)
-            ADD(e_labels[pr_ui.focus & 3]);
+            ADD(e_labels[it.col & 3]);
         else if (it.kind == IT_V && (it.idx == RATE || it.idx == SHAPE || it.idx == RESET))
             ADD(l_labels[pr_ui.focus & 3]);
         else
@@ -1546,7 +1735,7 @@ static void announce_screen(char *out, int cap)
     item_text(it, v, u);
     ADD(v);
     if (u[0] && it.kind != IT_BEND) {
-        int is_src = it.kind == IT_MSRC ||
+        int is_src = it.kind == IT_MSRC || it.kind == IT_LFO_RSRC ||
                      (it.kind == IT_V && (it.idx == PM_SRC || it.idx == PD_SRC || it.idx == PM_MOD_SRC));
         if (!is_src || (u[0] == 'C' && u[1] == 'C')) {
             ADD(" ");
@@ -1567,9 +1756,14 @@ static void pr_draw(unsigned mask)
         top_bar();
     if (mask & TITLE)
         heading();
-    for (int k = 0; k < 4; k++)
-        if (mask & (DIAL << k))
-            dial(k);
+    if (response_subpage(pr_ui.screen)) {
+        if (mask & ((DIAL << 4) - DIAL))
+            response_dials();
+    } else {
+        for (int k = 0; k < 4; k++)
+            if (mask & (DIAL << k))
+                dial(k);
+    }
     if (mask & CAPTION)
         caption();
     if (mask & GRAPH)

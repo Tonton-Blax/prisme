@@ -121,6 +121,32 @@ static void write_flash(const char *dir, const char *name, const void *payload, 
     assert(fclose(f) == 0);
 }
 
+/* Multi-object 1 MiB flash image helpers (storage.c X0X0 copy-A records) for host flash_load fixtures. */
+static void img_put_object(uint8_t *img, uint32_t obj, const void *payload, uint32_t len, uint32_t seq)
+{
+    static const uint32_t map[OBJ_NOBJ] = APP_STORE_MAP;
+    assert(obj < OBJ_NOBJ && len <= 3840u && seq >= 1u);
+    uint8_t *h = img + map[obj]; /* copy A; copy B left erased (0xFF) */
+    memset(h, 0xFF, 0x1000u);
+    wr32(h, 0x30583058u);
+    h[4] = (uint8_t)obj; h[5] = (uint8_t)(obj >> 8); h[6] = h[7] = 0;
+    wr32(h + 8, seq);
+    wr32(h + 12, len);
+    memcpy(h + 256, payload, len);
+    wr32(h + 16, crc32(h + 256, len));
+    wr32(h + 28, crc32(h, 28));
+}
+
+static void write_image(const char *dir, const char *name, const uint8_t *img)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    assert(fwrite(img, 1, 0x100000u, f) == 0x100000u);
+    assert(fclose(f) == 0);
+}
+
 int main(int argc, char **argv)
 {
     Patch p;
@@ -469,6 +495,67 @@ int main(int argc, char **argv)
         memcpy(longpayload, &longbank, sizeof(longbank));
         longpayload[sizeof(longbank)] = 0x5A;
         write_flash(argv[1], "longflash.bin", longpayload, sizeof longpayload);
+
+        /* P2.1: valid v2 bank (396 B) with custom CCs for explicit v2 -> v4 host migration test. */
+        Bank v2ok;
+        bank_defaults(&v2ok);
+        v2ok.slot[0].v[INDEX][0] = 63;
+        v2ok.slot[1].v[INDEX][0] = -31;
+        v2ok.extcc[0] = 3; v2ok.extcc[1] = 44; v2ok.extcc[2] = 101; v2ok.extcc[3] = 118;
+        assert(bank_valid(&v2ok));
+        write_flash(argv[1], "v2flash.bin", &v2ok, sizeof v2ok);
+
+        /* P2.1: native v3 banks with active_set = 0 and active_set = 1. Both v3 group sets are
+         * populated on flash: active set with patterned 128 sounds and custom CCs, inactive set
+         * with stale valid v3 groups (INDEX[0] = 95) to prove they are never loaded as active. */
+        for (uint32_t aset = 0; aset < 2; aset++) {
+            static uint8_t img[0x100000];
+            memset(img, 0xFF, sizeof img);
+            ManifestV3 m3;
+            memset(&m3, 0, sizeof m3);
+            m3.version = BANK_VERSION_V3;
+            m3.bytes = sizeof m3;
+            m3.active_set = aset;
+            m3.gen = 500u + aset * 20u;
+            m3.extcc[0] = 7; m3.extcc[1] = 19; m3.extcc[2] = 73; m3.extcc[3] = 118;
+            for (uint32_t g = 0; g < BANK_GROUPS; g++)
+                m3.group_gen[g] = 40u + 3u * g + aset;
+            for (uint32_t set = 0; set < BANK_SETS; set++) {
+                for (uint32_t g = 0; g < BANK_GROUPS; g++) {
+                    GroupObjV3 go;
+                    go.h.magic = GROUP_MAGIC_V3;
+                    go.h.version = (uint16_t)GROUP_FORMAT_VERSION_V3;
+                    go.h.group = (uint16_t)g;
+                    go.h.set = set;
+                    go.h.gen = set == aset ? m3.group_gen[g] : 300u + g;
+                    for (int k = 0; k < GROUP_SLOTS; k++) {
+                        patch_v3_defaults(&go.p[k]);
+                        uint32_t s = g * GROUP_SLOTS + (uint32_t)k;
+                        if (set == aset) {
+                            go.p[k].v[INDEX][0] = (int8_t)((int)(s % 101u) - 50);
+                            go.p[k].g[CUTOFF] = (int8_t)(20 + (s % 71u));
+                            go.p[k].msrc[0][0] = L2;
+                            go.p[k].mdepth[0][0] = 9;
+                        } else {
+                            go.p[k].v[INDEX][0] = 95; /* stale inactive-set value */
+                        }
+                        assert(patch_v3_valid(&go.p[k]));
+                    }
+                    if (set == aset && g == 0) {
+                        memcpy(go.p[0].name, "V3S0    ", 8);
+                        go.p[0].v[INDEX][0] = -50;
+                    }
+                    if (set == aset && g == 7) {
+                        memcpy(go.p[15].name, "V3LAST  ", 8);
+                        go.p[15].v[INDEX][0] = -88;
+                        go.p[15].g[CUTOFF] = 67;
+                    }
+                    img_put_object(img, 3u + 8u * set + g, &go, sizeof go, set == aset ? 2u : 1u);
+                }
+            }
+            img_put_object(img, OBJ_BANK, &m3, sizeof m3, 3u);
+            write_image(argv[1], aset == 0 ? "v3flash0.bin" : "v3flash1.bin", img);
+        }
     }
     printf("OK. Patch %zu B, bank %zu B, v1 migrated and v2 validated\n", sizeof(Patch), sizeof(Bank));
     return 0;

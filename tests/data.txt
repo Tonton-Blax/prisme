@@ -1,15 +1,16 @@
-# Lot 11: v3 native bank (137 B presets, 52 B manifest, 2 208 B group objects),
-# v1/v2 RAM migration without implicit write, explicit SAVE, CC persistence,
+# P2.1: v4 native bank (154 B presets = 137 B v3 prefix + 17 new bytes, 52 B manifest,
+# 2 480 B group objects), v1/v2/v3 RAM migration without implicit write, explicit SAVE, CC persistence,
 # partial-SAVE failures and retry. All assertions run on production prisme_host.
 
 # --- 1. Factory boot: 001 GLASS default, sizes and zero flash ops ---
 wait 800
 spin SELECT 1
 wait 20
-expect bankver 1347572483
+expect bankver 1347572484
 expect patch3size 137
-expect groupobjsize 2208
-expect bank3size 17780
+expect patch4size 154
+expect groupobj4size 2480
+expect bank4size 19956
 expect loadkind 0
 expect preset 1
 expect slot 0
@@ -33,7 +34,7 @@ wait 300
 spin SELECT 1
 wait 20
 expect loadkind 0
-expect bankver 1347572483
+expect bankver 1347572484
 expect store_tries 0
 expect store_writes 0
 expect value 32
@@ -60,7 +61,7 @@ wait 300
 spin SELECT 1
 wait 20
 expect loadkind 2
-expect bankver 1347572483
+expect bankver 1347572484
 expect store_tries 0
 expect store_writes 0
 expect migrated 1
@@ -117,7 +118,7 @@ spin SELECT 1
 wait 20
 expect store_tries 9
 expect store_writes 9
-expect loadkind 3
+expect loadkind 4
 expect degraded 0
 expect dirty 0
 expect migrated 0
@@ -169,7 +170,7 @@ spin SELECT 1
 wait 20
 expect store_tries 19
 expect store_writes 19
-expect loadkind 3
+expect loadkind 4
 expect cc1 1
 expect cc2 75
 expect cc3 11
@@ -225,7 +226,7 @@ reboot
 wait 300
 spin SELECT 1
 wait 20
-expect loadkind 3
+expect loadkind 4
 expect store_tries 29
 expect store_writes 28
 expect value -95
@@ -324,7 +325,7 @@ reboot
 wait 300
 spin SELECT 1
 wait 20
-expect loadkind 3
+expect loadkind 4
 expect degraded 0
 expect dirty 0
 expect value -85
@@ -365,7 +366,7 @@ reboot
 wait 300
 spin SELECT 1
 wait 20
-expect loadkind 3
+expect loadkind 4
 expect degraded 0
 expect dirty 0
 expect value -85
@@ -399,7 +400,7 @@ reboot
 wait 300
 spin SELECT 1
 wait 20
-expect loadkind 3
+expect loadkind 4
 expect degraded 0
 expect value -85
 expect cc1 21
@@ -436,7 +437,7 @@ reboot
 wait 300
 spin SELECT 1
 wait 20
-expect loadkind 3
+expect loadkind 4
 expect degraded 0
 expect dirty 0
 expect value -80
@@ -470,9 +471,336 @@ reboot
 wait 300
 spin SELECT 1
 wait 20
-expect loadkind 3
+expect loadkind 4
 expect cc1 99
 expect cc2 88
 expect value -80
 expect store_tries 78
 expect store_writes 75
+
+# --- 5. P2.1: valid v2 migration (custom CCs) -> v4 without implicit write ---
+flash_load out:v2flash.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 1
+expect bankver 1347572484
+expect store_tries 78
+expect store_writes 75
+expect migrated 1
+expect dirty 0
+expect degraded 0
+expect active_set 0
+expect value 63
+expect name0 71
+expect cc1 3
+expect cc2 44
+expect cc3 101
+expect cc4 118
+expect ampvel 100
+expect envvel1 0
+expect envkey1 0
+expect lforatesrc1 0
+expect lforatedep1 0
+tap SAVE
+wait 40
+expect store_tries 87
+expect store_writes 84
+expect migrated 0
+expect dirty 0
+expect active_set 1
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 4
+expect migrated 0
+expect dirty 0
+expect degraded 0
+expect value 63
+expect cc1 3
+expect cc2 44
+expect cc3 101
+expect cc4 118
+expect ampvel 100
+expect store_tries 87
+expect store_writes 84
+turn PRESET 1
+expect value -31
+
+# --- 6. P2.1: native v3 (active_set=0) migration -> v4: 128 sounds + CCs preserved, 0 implicit write ---
+flash_load out:v3flash0.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect store_tries 87
+expect store_writes 84
+expect migrated 1
+expect dirty 0
+expect degraded 0
+expect active_set 0
+expect value -50
+expect name0 86
+expect cc1 7
+expect cc2 19
+expect cc3 73
+expect cc4 118
+expect ampvel 100
+expect envvel1 0
+expect envkey2 0
+expect lforatesrc1 0
+expect lforatedep1 0
+# Non-default v3 msrc/mdepth fields preserved in RAM (EDIT OSC Ratio VALUE -> Source -> Depth)
+tap EDIT
+wait 30
+expect page 1
+expect row 0
+expect param 8
+expect value 3
+tap SEL
+wait 30
+expect param 250
+expect value 10
+tap SEL
+wait 30
+expect param 260
+expect value 9
+tap HOME
+wait 30
+spin SELECT 1
+wait 20
+expect row 1
+expect param 0
+expect value -50
+# Walk all 8 groups and slot 128: values come from active v3 set (inactive set held INDEX=95)
+turn PRESET 1
+expect preset 2
+expect value -49
+expect name0 73
+turn PRESET 15
+expect slot 16
+expect value -34
+turn PRESET 16
+expect slot 32
+expect value -18
+turn PRESET 16
+expect slot 48
+expect value -2
+turn PRESET 16
+expect slot 64
+expect value 14
+turn PRESET 16
+expect slot 80
+expect value 30
+turn PRESET 16
+expect slot 96
+expect value 46
+turn PRESET 16
+expect slot 112
+expect value -39
+turn PRESET 15
+expect slot 127
+expect preset 128
+expect value -88
+expect name0 86
+expect ampvel 100
+expect dirty 0
+expect store_tries 87
+expect store_writes 84
+
+# First SAVE v4 writes 8 groups to inactive set 1 + manifest (active_set 0 -> 1)
+tap SAVE
+wait 40
+expect store_tries 96
+expect store_writes 93
+expect dirty 0
+expect migrated 0
+expect active_set 1
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 4
+expect migrated 0
+expect degraded 0
+expect dirty 0
+expect active_set 1
+expect cc1 7
+expect cc2 19
+expect cc3 73
+expect cc4 118
+expect value -50
+expect name0 86
+
+# Non-zero v4 fields via host test-only hook (P2.2/P2.3 add UI gestures later), mailbox + SAVE + reboot
+setv4 ev 0 -73
+setv4 ev 3 88
+setv4 ek 1 -64
+setv4 ek 2 51
+setv4 ls 0 12
+setv4 ls 3 18
+setv4 ld 0 100
+setv4 ld 3 -100
+setv4 av 0 0
+expect envvel1 -73
+expect envvel4 88
+expect envkey2 -64
+expect envkey3 51
+expect lforatesrc1 12
+expect lforatesrc4 18
+expect lforatedep1 100
+expect lforatedep4 -100
+expect ampvel 0
+expect dirty 1
+expect snapshot 1
+wait 30
+expect synced 1
+expect snapshot 1
+turn PRESET -1
+expect slot 127
+setv4 ev 0 100
+setv4 ek 0 -100
+setv4 ls 2 13
+setv4 ld 2 -87
+setv4 av 0 100
+expect envvel1 100
+expect envkey1 -100
+expect lforatesrc3 13
+expect lforatedep3 -87
+expect ampvel 100
+expect snapshot 1
+tap SAVE
+wait 40
+expect store_tries 105
+expect store_writes 102
+expect dirty 0
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 4
+expect active_set 0
+expect store_tries 105
+expect store_writes 102
+expect envvel1 -73
+expect envvel4 88
+expect envkey2 -64
+expect envkey3 51
+expect lforatesrc1 12
+expect lforatesrc4 18
+expect lforatedep1 100
+expect lforatedep4 -100
+expect ampvel 0
+expect value -50
+expect cc1 7
+expect cc4 118
+spin PRESET 127
+wait 20
+expect slot 127
+expect preset 128
+expect envvel1 100
+expect envkey1 -100
+expect lforatesrc3 13
+expect lforatedep3 -87
+expect ampvel 100
+expect value -88
+expect snapshot 1
+
+# --- 7. P2.1: native v3 (active_set=1) failed first SAVE / partial SAVE then power-cycle keeps old v3 ---
+flash_load out:v3flash1.bin
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect store_tries 105
+expect store_writes 102
+expect migrated 1
+expect dirty 0
+expect active_set 1
+expect value -50
+expect name0 86
+expect cc1 7
+expect cc3 73
+expect ampvel 100
+listen
+flash_fail 1
+tap SAVE
+wait 80
+said SAVE ERROR
+expect store_tries 106
+expect store_writes 102
+expect saves_fail 1
+expect migrated 1
+expect dirty 0
+flash_fail 0
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect migrated 1
+expect active_set 1
+expect value -50
+expect name0 86
+expect cc1 7
+expect cc2 19
+expect cc3 73
+expect cc4 118
+expect ampvel 100
+expect store_tries 106
+expect store_writes 102
+# failsave 7 writes 7 groups on inactive set 0 (objects 3..9), fails 8th before manifest:
+# active v3 set 1 and v3 manifest untouched -> power-cycle reloads exact v3 S0.
+failsave 7
+tap SAVE
+wait 40
+expect store_tries 113
+expect store_writes 109
+expect saves_fail 1
+expect migrated 1
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 3
+expect migrated 1
+expect active_set 1
+expect degraded 0
+expect value -50
+expect name0 86
+expect cc1 7
+expect cc4 118
+expect store_tries 113
+expect store_writes 109
+tap SAVE
+wait 40
+expect store_tries 122
+expect store_writes 118
+expect migrated 0
+expect dirty 0
+expect active_set 0
+reboot
+wait 300
+spin SELECT 1
+wait 20
+expect loadkind 4
+expect active_set 0
+expect migrated 0
+expect value -50
+expect name0 86
+expect cc1 7
+expect cc2 19
+expect cc3 73
+expect cc4 118
+expect ampvel 100
+spin PRESET 127
+wait 20
+expect slot 127
+expect value -88
+expect name0 86
+expect store_tries 122
+expect store_writes 118

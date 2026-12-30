@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="docs/poster.jpeg" alt="PRISME poster art: four square modules in ochre and brick on a slate ground, an ivory wave threading between their centres and concentric arcs sweeping off the corners" width="440">
+  <img src="docs/poster.jpeg" alt="Synthé Spree poster art: four square modules in ochre and brick on a slate ground, an ivory wave threading between their centres and concentric arcs sweeping off the corners, with the SPREE wordmark and PM/PD legend" width="440">
 </p>
 
-# PRISME
+# Synthé Spree
+
+Synthé Spree is the former PRISME instrument: the published PRISME 02 and PRISME 03 Prototype 1 pages, files and browser saves keep their original names and identifiers.
 
 > **PRISME 03 Prototype 1 — playable preview, 30 December 2026.**
 > **Try it:** [open locally](PRISME-03-Prototype-1.html) or [download from GitHub](https://github.com/Tonton-Blax/prisme/raw/main/PRISME-03-Prototype-1.html); save the file, open it in Chrome and press **Switch on**. Tested in emulation only — this firmware has not been flashed onto an FM-1.
@@ -69,3 +71,10 @@ Rewiring a modulation goes two ways. On **HOME**, turn **K1** to set PM Amount; 
 - **[PRISME 02 technical notes](docs/architecture.md)** — how the engine and filters work, the bank format, and the reproducible build and test commands.
 - **[PRISME 03 bank and storage notes](docs/bank-v3.md)** — the 128-preset v3 format, explicit SAVE and migration.
 - **[Changelog](CHANGELOG.md)** — version history: PRISME 03 Prototype 1 preview, PRISME 02 and pre-Git PRISME 01.
+
+### Acknowledgements & inspiration
+
+PRISME owes a great deal to the work of Urs Heckmann and the team at u-he, particularly their extraordinary synthesizer Bazille.
+The interplay between phase modulation and phase distortion, the freedom of modular routing, and the sheer musical possibilities that emerge from a handful of interconnected oscillators have been a profound source of inspiration for this project.
+PRISME is an attempt to bring a little of that spirit of exploration to a very different instrument, with a much smaller screen, a handful of knobs and a decidedly modest processor.
+Thank you, Urs, for making synthesizers that make us want to build synthesizers.

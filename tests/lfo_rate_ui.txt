@@ -1,0 +1,376 @@
+# P2.3 UI — LFO Rate Value -> Source -> signed Depth -> Value, L1..L4 columns.
+wait 700
+listen
+tap LFO
+wait 30
+expect page 5
+expect row 0
+expect focus 0
+expect param 14
+expect value 39
+expect cell0 39
+expect cell1 54
+expect cell2 47
+expect cell3 63
+expect selstates 3
+expect selstate 0
+expect source 0
+expect dim_sel 1
+shot lfo_rate_value.png
+fbdump lfo_rate_value.bin
+# VALUE -> SOURCE. K1 chooses E1 then L1 (auto route).
+tap SEL
+wait 40
+expect selstate 1
+expect source 1
+expect param 300
+expect value 0
+said 001 GLASS LFO Rate Source L1 OFF
+spin K1 1
+wait 30
+expect lforatesrc1 5
+expect value 5
+said 001 GLASS LFO Rate Source L1 E1
+spin K1 4
+wait 30
+expect lforatesrc1 9
+expect value 9
+said 001 GLASS LFO Rate Source L1 L1
+shot lfo_rate_source.png
+fbdump lfo_rate_source.bin
+# SOURCE -> DEPTH. Signed endpoints, clamp and exact zero on a sign crossing.
+tap SEL
+wait 40
+expect selstate 2
+expect param 310
+expect value 0
+said 001 GLASS LFO Rate Depth L1 0 %
+spin K1 25
+wait 80
+expect lforatedep1 25
+expect value 25
+said 001 GLASS LFO Rate Depth L1 +25 %
+shot lfo_rate_depth.png
+fbdump lfo_rate_depth.bin
+spin K1 100
+wait 80
+expect lforatedep1 100
+spin K1 100
+wait 80
+expect lforatedep1 100
+spin K1 -200
+wait 80
+expect lforatedep1 0
+spin K1 -100
+wait 80
+expect lforatedep1 -100
+said 001 GLASS LFO Rate Depth L1 -100 %
+shot lfo_rate_extreme.png
+fbdump lfo_rate_extreme.bin
+spin K1 50
+wait 80
+expect lforatedep1 -50
+spin K1 100
+wait 80
+expect lforatedep1 0
+spin K1 -25
+wait 80
+expect lforatedep1 -25
+# Held SEL in DEPTH is a fine edit and does not advance the cycle.
+press SEL
+turn K1 1
+release SEL
+wait 30
+expect lforatedep1 -24
+expect selstate 2
+spin K1 24
+wait 80
+expect lforatedep1 0
+spin K1 25
+wait 80
+expect lforatedep1 25
+# DEPTH -> VALUE -> SOURCE, then OFF retains the signed depth.
+tap SEL
+wait 40
+expect selstate 0
+expect param 14
+expect value 39
+expect lforatedep1 25
+expect lforatesrc1 9
+tap SEL
+wait 40
+expect selstate 1
+expect param 300
+spin K1 -5
+wait 30
+expect lforatesrc1 0
+expect lforatedep1 25
+said 001 GLASS LFO Rate Source L1 OFF
+shot lfo_rate_off_kept.png
+fbdump lfo_rate_off_kept.bin
+tap SEL
+wait 40
+expect selstate 2
+expect param 310
+expect value 25
+said 001 GLASS LFO Rate Depth L1 +25 %
+shot lfo_rate_off_depth.png
+fbdump lfo_rate_off_depth.bin
+# Reactivate L1 without losing depth.
+tap SEL
+wait 40
+expect selstate 0
+tap SEL
+wait 40
+expect selstate 1
+spin K1 5
+wait 30
+expect lforatesrc1 9
+expect lforatedep1 25
+# Complete SOURCE -> DEPTH -> VALUE before testing the temporary borrow.
+tap SEL
+wait 40
+expect selstate 2
+expect param 310
+tap SEL
+wait 40
+expect selstate 0
+expect param 14
+# Temporary SEL+K borrow from VALUE, like Ratio: assignment persists on release.
+expect selstate 0
+expect param 14
+press SEL
+wait 30
+expect seleff 1
+expect param 300
+spin K1 -5
+wait 30
+expect lforatesrc1 0
+release SEL
+wait 40
+expect selstate 0
+expect seleff 0
+expect param 14
+expect lforatesrc1 0
+expect lforatedep1 25
+press SEL
+wait 30
+expect seleff 1
+spin K1 5
+wait 30
+expect lforatesrc1 9
+release SEL
+wait 40
+expect selstate 0
+expect param 14
+expect lforatesrc1 9
+expect lforatedep1 25
+# Full source catalogue on K2, one detent per choice, then restore L1 cross route.
+tap SEL
+wait 40
+expect selstate 1
+spin K2 5
+wait 30
+expect lforatesrc2 9
+spin K2 -4
+wait 30
+expect lforatesrc2 5
+spin K2 1
+wait 30
+expect lforatesrc2 6
+spin K2 1
+wait 30
+expect lforatesrc2 7
+spin K2 1
+wait 30
+expect lforatesrc2 8
+spin K2 1
+wait 30
+expect lforatesrc2 9
+spin K2 1
+wait 30
+expect lforatesrc2 10
+spin K2 1
+wait 30
+expect lforatesrc2 11
+spin K2 1
+wait 30
+expect lforatesrc2 12
+spin K2 1
+wait 30
+expect lforatesrc2 13
+spin K2 1
+wait 30
+expect lforatesrc2 14
+spin K2 1
+wait 30
+expect lforatesrc2 15
+spin K2 1
+wait 30
+expect lforatesrc2 16
+spin K2 1
+wait 30
+expect lforatesrc2 17
+spin K2 1
+wait 30
+expect lforatesrc2 18
+expect focus 1
+expect param 301
+spin K2 -9
+wait 30
+expect lforatesrc2 9
+tap SEL
+wait 40
+expect selstate 2
+expect param 311
+spin K2 -25
+wait 80
+expect lforatedep2 -25
+# K3 = VEL, K4 = KEY, with independent signed depths.
+tap SEL
+wait 40
+expect selstate 0
+tap SEL
+wait 40
+expect selstate 1
+spin K3 9
+wait 30
+expect lforatesrc3 13
+expect focus 2
+expect param 302
+tap SEL
+wait 40
+expect selstate 2
+expect param 312
+spin K3 100
+wait 80
+expect lforatedep3 100
+tap SEL
+wait 40
+expect selstate 0
+tap SEL
+wait 40
+expect selstate 1
+spin K4 10
+wait 30
+expect lforatesrc4 14
+expect focus 3
+expect param 303
+tap SEL
+wait 40
+expect selstate 2
+expect param 313
+spin K4 -100
+wait 80
+expect lforatedep4 -100
+# X4 announces its actual bank CC, here default CC64.
+turn ALGO -3
+wait 30
+expect focus 0
+tap SEL
+wait 40
+expect selstate 0
+tap SEL
+wait 40
+expect selstate 1
+spin K1 9
+wait 30
+expect lforatesrc1 18
+expect value 18
+said 001 GLASS LFO Rate Source L1 X4 CC64
+shot lfo_rate_x4_cc64.png
+fbdump lfo_rate_x4_cc64.bin
+# Restore L1 and make K4 OFF while retaining -100 for the SAVE/reload check.
+spin K1 -9
+wait 30
+expect lforatesrc1 9
+expect lforatedep1 25
+turn ALGO 3
+wait 30
+expect focus 3
+expect selstate 1
+expect param 303
+spin K4 -10
+wait 30
+expect lforatesrc4 0
+expect lforatedep4 -100
+# Shape and Start have no SEL sub-page and keep their existing values.
+spin SELECT 1
+wait 30
+expect row 1
+expect selstates 0
+expect selstate 0
+expect param 15
+turn ALGO -3
+wait 30
+expect focus 0
+expect value 0
+tap SEL
+wait 40
+expect selstate 0
+expect param 15
+expect value 0
+spin SELECT 1
+wait 30
+expect row 2
+expect selstates 0
+expect param 16
+expect value 0
+tap SEL
+wait 40
+expect selstate 0
+expect param 16
+expect value 0
+spin SELECT -2
+wait 30
+expect row 0
+expect selstate 0
+expect lforatesrc1 9
+expect lforatesrc2 9
+expect lforatesrc3 13
+expect lforatesrc4 0
+expect lforatedep1 25
+expect lforatedep2 -25
+expect lforatedep3 100
+expect lforatedep4 -100
+# SAVE/reload preserves active routes and OFF depth, with focus and English announcements.
+tap SAVE
+wait 50
+expect dirty 0
+reboot
+wait 700
+expect lforatesrc1 9
+expect lforatesrc2 9
+expect lforatesrc3 13
+expect lforatesrc4 0
+expect lforatedep1 25
+expect lforatedep2 -25
+expect lforatedep3 100
+expect lforatedep4 -100
+tap LFO
+wait 30
+expect row 0
+expect selstate 0
+expect param 14
+tap SEL
+wait 40
+expect selstate 1
+expect cell0 9
+expect cell1 9
+expect cell2 13
+expect cell3 0
+tap SEL
+wait 40
+expect selstate 2
+expect cell0 25
+expect cell1 -25
+expect cell2 100
+expect cell3 -100
+turn ALGO 3
+wait 40
+expect focus 3
+expect param 313
+expect value -100
+said 001 GLASS LFO Rate Depth L4 -100 %
+shot lfo_rate_reload_depth.png
+fbdump lfo_rate_reload_depth.bin

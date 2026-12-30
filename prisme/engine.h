@@ -61,6 +61,7 @@ enum { VOICES = 4, TICK = 32, FS = 44100 };
 #define BANK_VERSION_V2 0x50525302u
 #define BANK_VERSION BANK_VERSION_V2 /* v2 Bank (4 slots): legacy decode helpers */
 #define BANK_VERSION_V3 0x50525303u
+#define BANK_VERSION_V4 0x50525304u
 #define BANK_CC_DEFAULT {1, 2, 11, 64}
 typedef struct {
     int8_t v[PARAMS][4];
@@ -79,15 +80,21 @@ typedef struct {
     uint8_t extcc[4];
 } Bank;
 
-/* ---------------- PRISME 03 lot 11: 128 presets, format v3 and store protocol ----------------
- * Layout and budget measured in docs/budget-v3.md. Store protocol runs over BankStoreIO
- * (plat_store_* in the app; simulated A/B NOR storage.c in unit tests), never directly on plat_*. */
+/* ---------------- PRISME 03: 128 presets, v4 format and store protocol ----------------
+ * v3 layout/budget in docs/budget-v3.md; P2.1 appends 17 bytes to the exact 137-byte v3
+ * prefix (154 B/preset, 2 480 B group object) without renumbering any v3 field.
+ * Store protocol runs over BankStoreIO (plat_store_* in the app; simulated A/B NOR
+ * storage.c in unit tests), never directly on plat_*. */
 #define BANK_SLOTS 128
 #define BANK_GROUPS 8
 #define GROUP_SLOTS 16
 #define BANK_SETS 2
-#define GROUP_MAGIC 0x50524733u /* "PRG3" */
-#define GROUP_FORMAT_VERSION 3u
+#define GROUP_MAGIC_V3 0x50524733u /* "PRG3" */
+#define GROUP_MAGIC_V4 0x50524734u /* "PRG4" */
+#define GROUP_FORMAT_VERSION_V3 3u
+#define GROUP_FORMAT_VERSION_V4 4u
+#define GROUP_MAGIC GROUP_MAGIC_V4
+#define GROUP_FORMAT_VERSION GROUP_FORMAT_VERSION_V4
 
 enum { MSRC_RATIO = 0, MSRC_FINE = 1, MSRC_LEVEL = 2, MSRC_ROWS = 3 };
 enum {
@@ -105,8 +112,22 @@ typedef struct {
 } PatchV3;
 
 typedef struct {
-    uint32_t magic;     /* GROUP_MAGIC */
-    uint16_t version;   /* GROUP_FORMAT_VERSION */
+    int8_t v[PARAMS][4];          /* 76 B at 0: exact v2 prefix */
+    int8_t g[GLOBALS];            /* 21 B at 76: exact v2 globals */
+    int8_t msrc[MSRC_ROWS][4];    /* 12 B at 97: exact v3 msrc */
+    int8_t mdepth[MSRC_ROWS][4];  /* 12 B at 109: exact v3 mdepth */
+    int8_t fx[FX_PARAMS];         /* 8 B at 121: exact v3 fx */
+    char name[8];                 /* 8 B at 129: exact v3 name (v3 prefix ends at 137) */
+    int8_t env_vel[4];            /* 4 B at 137: ENV Velocity sensitivity -100..100 %, default 0 */
+    int8_t env_key[4];            /* 4 B at 141: ENV Key Follow sensitivity -100..100 %, default 0 */
+    int8_t lfo_rsrc[4];           /* 4 B at 145: LFO Rate source NONE or E1..X4, default NONE (OFF) */
+    int8_t lfo_rdepth[4];         /* 4 B at 149: LFO Rate depth -100..100 % (+-4 octaves), default 0 */
+    int8_t amp_vel;               /* 1 B at 153: Amp Velocity 0..100 %, default 100 */
+} PatchV4;
+
+typedef struct {
+    uint32_t magic;     /* GROUP_MAGIC_V3 or GROUP_MAGIC_V4 */
+    uint16_t version;   /* GROUP_FORMAT_VERSION_V3 or GROUP_FORMAT_VERSION_V4 */
     uint16_t group;     /* logical group 0..BANK_GROUPS-1 */
     uint32_t set;       /* physical set 0 or 1 */
     uint32_t gen;       /* content tag 1..0xFFFFFFFE */
@@ -115,7 +136,12 @@ typedef struct {
 typedef struct {
     GroupHdr h;
     PatchV3 p[GROUP_SLOTS];
-} GroupObj;
+} GroupObjV3;
+
+typedef struct {
+    GroupHdr h;
+    PatchV4 p[GROUP_SLOTS];
+} GroupObjV4;
 
 typedef struct {
     uint32_t version;     /* BANK_VERSION_V3 */
@@ -127,7 +153,16 @@ typedef struct {
 } ManifestV3;
 
 typedef struct {
-    GroupObj group[BANK_GROUPS];
+    uint32_t version;     /* BANK_VERSION_V4 */
+    uint32_t bytes;       /* sizeof(ManifestV4) = 52 */
+    uint32_t active_set;  /* 0 or 1 */
+    uint32_t gen;         /* tag watermark: every group_gen[g] < gen */
+    uint8_t extcc[4];     /* bank-wide X1..X4 CC numbers, 0..119 */
+    uint32_t group_gen[BANK_GROUPS];
+} ManifestV4;
+
+typedef struct {
+    GroupObjV4 group[BANK_GROUPS];
     uint32_t manifest_gen;
     uint32_t gen_alloc;
     uint32_t group_gen[BANK_GROUPS];
@@ -138,7 +173,7 @@ typedef struct {
     uint8_t migrated;
     uint8_t degraded;
     uint32_t group_dirty;
-} BankV3;
+} BankV4;
 
 typedef struct {
     int (*load)(uint32_t obj, void *dst, uint32_t max);
@@ -151,28 +186,52 @@ _Static_assert(sizeof(PatchV3) == 137, "PatchV3 is 137 bytes");
 _Static_assert(offsetof(PatchV3, g) == 76 && offsetof(PatchV3, msrc) == 97, "PatchV3 v2 prefix offsets");
 _Static_assert(offsetof(PatchV3, mdepth) == 109 && offsetof(PatchV3, fx) == 121 && offsetof(PatchV3, name) == 129,
                "PatchV3 v3 field offsets");
-_Static_assert(sizeof(GroupHdr) == 16 && sizeof(GroupObj) == 2208, "group object layout");
-_Static_assert(sizeof(GroupObj) <= 3840, "group object fits PLAT_STORE_MAX");
-_Static_assert(sizeof(ManifestV3) == 52 && offsetof(ManifestV3, extcc) == 16 && offsetof(ManifestV3, group_gen) == 20,
+_Static_assert(sizeof(PatchV4) == 154, "PatchV4 is 154 bytes");
+_Static_assert(offsetof(PatchV4, v) == 0 && offsetof(PatchV4, g) == 76 && offsetof(PatchV4, msrc) == 97 &&
+               offsetof(PatchV4, mdepth) == 109 && offsetof(PatchV4, fx) == 121 && offsetof(PatchV4, name) == 129,
+               "PatchV4 keeps exact 137-byte v3 prefix offsets");
+_Static_assert(offsetof(PatchV4, env_vel) == 137 && offsetof(PatchV4, env_key) == 141 &&
+               offsetof(PatchV4, lfo_rsrc) == 145 && offsetof(PatchV4, lfo_rdepth) == 149 &&
+               offsetof(PatchV4, amp_vel) == 153, "PatchV4 appended field offsets");
+_Static_assert(sizeof(GroupHdr) == 16 && sizeof(GroupObjV3) == 2208, "v3 group object layout");
+_Static_assert(sizeof(GroupObjV4) == 2480 && offsetof(GroupObjV4, p) == 16, "v4 group object layout");
+_Static_assert(sizeof(GroupObjV4) <= 3840, "group object fits PLAT_STORE_MAX");
+_Static_assert(sizeof(ManifestV3) == 52 && sizeof(ManifestV4) == 52 &&
+               offsetof(ManifestV4, extcc) == 16 && offsetof(ManifestV4, group_gen) == 20,
                "manifest layout");
-_Static_assert(sizeof(BankV3) == 17780 && offsetof(BankV3, extcc) == 17768, "BankV3 RAM size and extcc offset");
+_Static_assert(sizeof(BankV4) == 19956 && offsetof(BankV4, manifest_gen) == 19840 &&
+               offsetof(BankV4, gen_alloc) == 19844 && offsetof(BankV4, group_gen) == 19848 &&
+               offsetof(BankV4, flash_gen) == 19880 && offsetof(BankV4, extcc) == 19944 &&
+               offsetof(BankV4, active_set) == 19948 && offsetof(BankV4, dirty) == 19949 &&
+               offsetof(BankV4, migrated) == 19950 && offsetof(BankV4, degraded) == 19951 &&
+               offsetof(BankV4, group_dirty) == 19952, "BankV4 RAM offsets");
 
 void patch_v3_defaults(PatchV3 *p);      /* playable INIT defaults, routes OFF, FX mixes 0 */
 int patch_v3_valid(const PatchV3 *p);
 void patch_v3_from_v2(PatchV3 *out, const Patch *in, const char *name8);
 void factory_v3(PatchV3 *out, int slot); /* slot 0..3 factory, 4..127 INIT (0..127 range) */
-int bank_v3_ram_valid(const BankV3 *b);
-void bank_v3_touch_group(BankV3 *b, uint32_t g);
-void bank_v3_touch_cc(BankV3 *b);
-/* Load from native store without EVER writing flash. Returns 3 native v3 (see degraded),
- * 1 v2 migrated, 2 v1 migrated, 0 factory/INIT defaults in RAM. */
-int bank_v3_load_io(BankV3 *b, const BankStoreIO *io);
-/* Explicit SAVE only (main loop). Returns 1 saved, 0 clean nothing-to-save, < 0 error
+
+void patch_v4_defaults(PatchV4 *p);      /* playable INIT defaults, v3 routes/FX defaults, neutral v4 fields */
+int patch_v4_valid(const PatchV4 *p);
+void patch_v4_from_v3(PatchV4 *out, const PatchV3 *in); /* exact 137 B v3 prefix + neutral v4 defaults */
+void patch_v4_from_v2(PatchV4 *out, const Patch *in, const char *name8);
+void factory_v4(PatchV4 *out, int slot); /* slot 0..3 factory, 4..127 INIT (0..127 range), neutral v4 fields */
+int bank_v4_ram_valid(const BankV4 *b);
+void bank_v4_touch_group(BankV4 *b, uint32_t g);
+void bank_v4_touch_cc(BankV4 *b);
+/* Load from native store without EVER writing flash. Returns 4 native v4 (see degraded),
+ * 3 v3 migrated (all 128 v3 presets + CCs preserved in RAM, active_set from v3 manifest so the
+ * first SAVE targets the inactive set), 1 v2 migrated, 2 v1 migrated, 0 factory/INIT defaults. */
+int bank_v4_load_io(BankV4 *b, const BankStoreIO *io);
+/* Explicit SAVE only (main loop). Writes v4 groups to inactive set, v4 manifest LAST.
+ * Returns 1 saved, 0 clean nothing-to-save, < 0 error
  * (-1 group write failed, -2 manifest write failed, -3 invalid RAM state). */
-int bank_v3_save_io(BankV3 *b, const BankStoreIO *io);
-uint32_t bank_v3_group_object(uint32_t set, uint32_t g);
+int bank_v4_save_io(BankV4 *b, const BankStoreIO *io);
+uint32_t bank_v4_group_object(uint32_t set, uint32_t g);
 void engine_init_v3(const PatchV3 *p);
 void engine_set_v3(const PatchV3 *p);
+void engine_init_v4(const PatchV4 *p); /* P2.2/P2.3: ENV/Amp/LFO Rate; neutral defaults are PCM-identical */
+void engine_set_v4(const PatchV4 *p);
 extern const int16_t ratios[];
 extern const int8_t minimum[PARAMS], maximum[PARAMS];
 extern const int8_t gminimum[GLOBALS], gmaximum[GLOBALS];

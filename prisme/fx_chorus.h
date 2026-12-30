@@ -32,28 +32,6 @@ static float clamp01(float x)
     return x < 0.f ? 0.f : x > 1.f ? 1.f : x;
 }
 
-static float PLAT_RAM_CODE rate_hz(float r)
-{
-    return CH_RATE_MIN + (CH_RATE_MAX - CH_RATE_MIN) * r;
-}
-
-static void PLAT_RAM_CODE advance_phase(float *phase, float inc)
-{
-    float p = *phase + inc;
-    if (p >= 1.f)
-        p -= 1.f;
-    *phase = p;
-}
-
-static float PLAT_RAM_CODE wrap_turn(float t)
-{
-    while (t >= 1.f)
-        t -= 1.f;
-    while (t < 0.f)
-        t += 1.f;
-    return t;
-}
-
 static void fx_chorus_double_set(FxChorusDouble *s, float rate, float depth, float width, float mix);
 
 static void fx_chorus_double_init(FxChorusDouble *s, float rate, float depth, float width, float mix)
@@ -76,33 +54,48 @@ static void fx_chorus_double_set(FxChorusDouble *s, float rate, float depth, flo
 
 static void PLAT_RAM_CODE fx_chorus_double_process(FxChorusDouble *s, float *l, float *r, int n)
 {
+    /* Keep hot smoothing state in locals: l[]/r[] writes may alias s, so the
+     * compiler otherwise reloads every field on each sample. Bit-identical. */
+    int w = s->w;
+    float phase = s->phase;
+    float rate = s->rate, depth = s->depth, width = s->width, mix = s->mix;
+    float tr = s->tr, td = s->td, tw = s->tw, tm = s->tm;
+    float *bufL = s->bufL, *bufR = s->bufR;
     for (int i = 0; i < n; i++) {
         float inL = l[i], inR = r[i];
-        float inc, phase, lfoL, lfoR, amp, dL, dR, rawL, rawR, mid, wetL, wetR, m;
-        int w = s->w;
+        float inc, lfoL, lfoR, amp, dL, dR, rawL, rawR, mid, wetL, wetR, m;
 
-        s->rate = fx_smooth(s->rate, s->tr, CH_K);
-        s->depth = fx_smooth(s->depth, s->td, CH_K);
-        s->width = fx_smooth(s->width, s->tw, CH_K);
-        s->mix = fx_smooth(s->mix, s->tm, CH_K);
+        rate = fx_smooth(rate, tr, CH_K);
+        depth = fx_smooth(depth, td, CH_K);
+        width = fx_smooth(width, tw, CH_K);
+        mix = fx_smooth(mix, tm, CH_K);
 
-        inc = rate_hz(s->rate) * (1.f / FX_FS);
-        advance_phase(&s->phase, inc);
-        phase = s->phase;
-        lfoL = fx_sin_turn(phase);
-        lfoR = fx_sin_turn(wrap_turn(phase + 0.25f * s->width));
-        amp = 4.0f * (FX_FS * 0.001f) * s->depth; /* up to +/-4 ms */
+        inc = (CH_RATE_MIN + (CH_RATE_MAX - CH_RATE_MIN) * rate) * (1.f / FX_FS);
+        {
+            float p = phase + inc;
+            if (p >= 1.f)
+                p -= 1.f;
+            phase = p;
+        }
+        lfoL = fx_sin_turn_unit(phase);
+        {
+            float rp = phase + 0.25f * width;
+            if (rp >= 1.f)
+                rp -= 1.f;
+            lfoR = fx_sin_turn_unit(rp);
+        }
+        amp = 4.0f * (FX_FS * 0.001f) * depth; /* up to +/-4 ms */
         dL = 10.0f * (FX_FS * 0.001f) + amp * lfoL;
         dR = 10.0f * (FX_FS * 0.001f) + amp * lfoR;
 
-        s->bufL[w] = inL;
-        s->bufR[w] = inR;
-        rawL = fx_read_ring(s->bufL, w, FX_CHORUS_RING, dL);
-        rawR = fx_read_ring(s->bufR, w, FX_CHORUS_RING, dR);
+        bufL[w] = inL;
+        bufR[w] = inR;
+        rawL = fx_read_ring_fast(bufL, w, FX_CHORUS_RING, dL);
+        rawR = fx_read_ring_fast(bufR, w, FX_CHORUS_RING, dR);
         mid = 0.5f * (rawL + rawR);
-        wetL = (mid + s->width * (rawL - mid)) * CH_DOUBLE_TRIM;
-        wetR = (mid + s->width * (rawR - mid)) * CH_DOUBLE_TRIM;
-        m = s->mix;
+        wetL = (mid + width * (rawL - mid)) * CH_DOUBLE_TRIM;
+        wetR = (mid + width * (rawR - mid)) * CH_DOUBLE_TRIM;
+        m = mix;
         if (m <= 0.f) {
             l[i] = inL;
             r[i] = inR;
@@ -112,8 +105,13 @@ static void PLAT_RAM_CODE fx_chorus_double_process(FxChorusDouble *s, float *l, 
         }
         if (++w >= FX_CHORUS_RING)
             w = 0;
-        s->w = w;
     }
+    s->w = w;
+    s->phase = phase;
+    s->rate = rate;
+    s->depth = depth;
+    s->width = width;
+    s->mix = mix;
 }
 
 #endif

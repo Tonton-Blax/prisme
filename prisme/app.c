@@ -23,7 +23,7 @@ static const char *const sources[] = {"OFF",  "OSC1", "OSC2", "OSC3", "OSC4", "E
                                       "L2",   "L3",   "L4",   "VEL",  "KEY",  "X1", "X2", "X3", "X4"};
 static const char *const bends[] = {"SAW", "SQR", "IMP", "2P", "HALF", "SAME"};
 static const char *const waves[] = {"SIN", "TRI", "SAW", "SQR"};
-static BankV3 bank;
+static BankV4 bank;
 static int bank_load_kind, bank_save_ok, bank_save_err;
 #ifdef PLAT_HOST
 /* Host-only one-shot partial SAVE failure injection: let `fail_at` io saves succeed, fail the next
@@ -82,17 +82,18 @@ static int splash_step(uint32_t now);
 enum { HEADER = 1, TITLE = 2, GRAPH = 4, CAPTION = 8, DIAL = 16, ALL = 255 };
 #define BIT(x) (1u << (x))
 #define CURRENT (bank.group[(pr_ui.slot & (BANK_SLOTS - 1)) >> 4].p[pr_ui.slot & (GROUP_SLOTS - 1)])
-_Static_assert(BANK_SLOTS == 128 && GROUP_SLOTS == 16 && sizeof(PatchV3) == 137, "128 x 16-slot v3 bank");
+_Static_assert(BANK_SLOTS == 128 && GROUP_SLOTS == 16 && sizeof(PatchV4) == 154, "128 x 16-slot v4 bank");
 
 /* The main loop is the only publisher. The audio IRQ can preempt it,
    never the reverse. Publish a complete preset and bank CC map together. */
 typedef struct {
-    PatchV3 patch;
+    PatchV4 patch;
     uint8_t extcc[4];
 } Snapshot;
-_Static_assert(sizeof(Snapshot) == 141, "Snapshot holds one PatchV3 and extcc[4]");
-_Static_assert(offsetof(BankV3, group[0].p[2]) == 290 && offsetof(BankV3, extcc) == 17768,
-               "BankV3 offsets used by benchmark RAM probes");
+_Static_assert(sizeof(Snapshot) == 158, "Snapshot holds one PatchV4 and extcc[4]");
+_Static_assert(offsetof(BankV4, group[0].p[2]) == 16 + 2 * 154 && offsetof(BankV4, extcc) == 19944 &&
+               offsetof(PatchV4, g) == 76 && offsetof(PatchV4, fx) == 121,
+               "BankV4 offsets used by benchmark RAM probes");
 static Snapshot mailbox[2];
 static volatile uint32_t revision;
 static uint32_t applied;
@@ -123,7 +124,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master)
     uint32_t start = plat_ticks24(), rev = revision, held = gates, a = audition;
     if (rev != applied) {
         Snapshot *m = &mailbox[rev & 1];
-        engine_set_v3(&m->patch);
+        engine_set_v4(&m->patch);
         engine_cc_map(m->extcc);
         applied = rev;
     }
@@ -152,7 +153,7 @@ void app_panic(void)
 
 static int load_bank(void)
 {
-    int kind = bank_v3_load_io(&bank, &bank_store_io);
+    int kind = bank_v4_load_io(&bank, &bank_store_io);
     bank_load_kind = kind < 0 ? 0 : kind;
     return kind;
 }
@@ -214,7 +215,7 @@ void app_init(void)
 #endif
     load_bank(); /* never writes flash; sets bank.dirty / bank.migrated / bank.degraded */
     pr_ui.dirty = bank.dirty;
-    engine_init_v3(&CURRENT);
+    engine_init_v4(&CURRENT);
     engine_cc_map(bank.extcc);
 #if FM1B_CPU2
     plat_cpu2_set(1);
@@ -283,7 +284,8 @@ static int wrap_row(int v, int n)
 /* ------------------------------------------------------------- items --- */
 /* One editable/displayed cell: a per-operator v[] parameter, a sound-wide
  * g[] setting, a bend target bit, a bank CC number or a read-only counter. */
-typedef enum { IT_NONE, IT_V, IT_G, IT_BEND, IT_EXTCC, IT_DIAG, IT_FX, IT_MSRC, IT_MDEPTH } ItemKind;
+typedef enum { IT_NONE, IT_V, IT_G, IT_BEND, IT_EXTCC, IT_DIAG, IT_FX, IT_MSRC, IT_MDEPTH,
+               IT_ENV_VEL, IT_ENV_KEY, IT_AMP_VEL, IT_LFO_RSRC, IT_LFO_RDEPTH } ItemKind;
 typedef struct {
     int kind, idx, col;
 } Item;
@@ -296,6 +298,11 @@ static Item item_diag(int c) { return (Item){IT_DIAG, 0, c}; }
 static Item item_fx(int f, int c) { return (Item){IT_FX, f, c & 3}; }
 static Item item_msrc(int r, int c) { return (Item){IT_MSRC, r, c & 3}; }
 static Item item_mdepth(int r, int c) { return (Item){IT_MDEPTH, r, c & 3}; }
+static Item item_env_vel(int c) { return (Item){IT_ENV_VEL, 0, c & 3}; }
+static Item item_env_key(int c) { return (Item){IT_ENV_KEY, 0, c & 3}; }
+static Item item_amp_vel(void) { return (Item){IT_AMP_VEL, 0, 0}; }
+static Item item_lfo_rsrc(int c) { return (Item){IT_LFO_RSRC, 0, c & 3}; }
+static Item item_lfo_rdepth(int c) { return (Item){IT_LFO_RDEPTH, 0, c & 3}; }
 static int item_uid(Item it) { return ((it.kind * 32 + it.idx + 1) << 2) | (it.col & 3); }
 
 static int screen_is_mixed(int s) { return s == S_G_PLAY || s == S_G_SOUND; }
@@ -337,6 +344,10 @@ static int row_sel_states(int s, int row)
         return row == 0 ? 3 : 0;               /* Color 3, Shape A/B none */
     if (s == S_FILTER)
         return 3;                              /* Base -> 4 sources -> 4 depths -> Base */
+    if (s == S_ENV || s == S_G_PLAY)
+        return 2;                              /* ADSR/Play <-> Response/Amp Velocity */
+    if (s == S_LFO)
+        return row == 0 ? 3 : 0;               /* Rate: Value -> Source -> Depth -> Value */
     return 0;
 }
 /* Rows where holding SEL from VALUE temporarily borrows SOURCE (not Filter base:
@@ -349,6 +360,8 @@ static int row_borrows_source(int s, int row)
         return 1;
     if (s == S_EDIT_PD)
         return row == 0;
+    if (s == S_LFO)
+        return row == 0;                       /* SEL+K temporarily borrows Rate Source */
     return 0;
 }
 /* v3 route index 0 Ratio / 1 Fine / 2 Level on rows that expose v3 routes, else -1. */
@@ -423,6 +436,16 @@ static int eff_sel_state(void)
     int nst = row_sel_states(s, r);
     return (nst > 0 && st >= 0 && st < nst) ? st : 0;
 }
+static int response_subpage(int s)
+{
+    return (s == S_ENV || s == S_G_PLAY) && eff_sel_state() != 0;
+}
+static int focus_count(int s)
+{
+    if (!response_subpage(s))
+        return 4;
+    return s == S_ENV ? 2 : 1;
+}
 static int view_is_mixed(int s, int r, int st)
 {
     if (screen_is_mixed(s))
@@ -486,15 +509,34 @@ static Item row_item(int s, int row, int st, int col)
         return item_fx(FX_CH_RATE + col, col);
     if (s == S_FX_PLATE)
         return item_fx(FX_PL_SIZE + col, col);
+    if (s == S_G_PLAY && st == 1)
+        return col == 0 ? item_amp_vel() : item_none();
+    if (s == S_ENV && st == 1) {
+        if (col == 0)
+            return item_env_vel(row);
+        if (col == 1)
+            return item_env_key(row);
+        return item_none();
+    }
     if (screen_is_mixed(s)) {
         Item it = item_g(glo_col_g(s, col));
         it.col = col;
         return it;
     }
-    if (s == S_ENV)
-        return item_v(env_params[row], col);
-    if (s == S_LFO)
+    if (s == S_ENV) {
+        /* ENV destination is the SELECT row (E1..E4), while the physical
+         * column/focus chooses the phase. Keep those roles distinct in Item:
+         * idx is the A/D/S/R parameter and col is the envelope written by
+         * the generic item_raw/item_write accessors. */
+        return item_v(env_params[col], row);
+    }
+    if (s == S_LFO) {
+        if (row == 0 && st == 1)
+            return item_lfo_rsrc(col);
+        if (row == 0 && st == 2)
+            return item_lfo_rdepth(col);
         return item_v(lfo_params[row], col);
+    }
     if (s == S_G_BEND)
         return item_bend(col);
     if (s == S_G_MIDI)
@@ -538,6 +580,16 @@ static int item_raw(Item it)
         return CURRENT.msrc[it.idx][it.col & 3];
     case IT_MDEPTH:
         return CURRENT.mdepth[it.idx][it.col & 3];
+    case IT_ENV_VEL:
+        return CURRENT.env_vel[it.col & 3];
+    case IT_ENV_KEY:
+        return CURRENT.env_key[it.col & 3];
+    case IT_AMP_VEL:
+        return CURRENT.amp_vel;
+    case IT_LFO_RSRC:
+        return CURRENT.lfo_rsrc[it.col & 3];
+    case IT_LFO_RDEPTH:
+        return CURRENT.lfo_rdepth[it.col & 3];
     default:
         return 0;
     }
@@ -563,9 +615,15 @@ static void item_range(Item it, int *lo, int *hi)
         int lim = it.idx == MSRC_RATIO ? 24 : 100;
         *lo = -lim;
         *hi = lim;
-    } else if (it.kind == IT_FX) {
+    } else if (it.kind == IT_FX || it.kind == IT_AMP_VEL) {
         *lo = 0;
         *hi = 100;
+    } else if (it.kind == IT_ENV_VEL || it.kind == IT_ENV_KEY || it.kind == IT_LFO_RDEPTH) {
+        *lo = -100;
+        *hi = 100;
+    } else if (it.kind == IT_LFO_RSRC) {
+        *lo = NONE;
+        *hi = X4;
     } else {
         *lo = 0;
         *hi = 0;
@@ -574,6 +632,8 @@ static void item_range(Item it, int *lo, int *hi)
 static int item_readonly(Item it) { return it.kind == IT_DIAG; }
 static int item_enabled(Item it)
 {
+    if (it.kind == IT_NONE)
+        return 0;
     if (it.kind == IT_G) {
         if (it.idx == STEAL_MODE)
             return CURRENT.g[PLAY_MODE] == PLAY_POLY;
@@ -586,15 +646,16 @@ static int item_enabled(Item it)
 }
 static int item_control_source(Item it)
 {
-    return it.kind == IT_MSRC ||
+    return it.kind == IT_MSRC || it.kind == IT_LFO_RSRC ||
            (it.kind == IT_V && it.idx == PM_MOD_SRC) ||
            (it.kind == IT_G && it.idx >= CUT1_SRC && it.idx <= CUT4_SRC);
 }
 static int item_discrete(Item it)
 {
-    if (it.kind == IT_MSRC)
+    if (it.kind == IT_MSRC || it.kind == IT_LFO_RSRC)
         return 1;
-    if (it.kind == IT_MDEPTH || it.kind == IT_FX)
+    if (it.kind == IT_MDEPTH || it.kind == IT_FX || it.kind == IT_ENV_VEL ||
+        it.kind == IT_ENV_KEY || it.kind == IT_AMP_VEL || it.kind == IT_LFO_RDEPTH)
         return 0;
     if (it.kind == IT_V)
         return !(it.idx == INDEX || it.idx == AMOUNT || it.idx == DEPTH || it.idx == MIX || it.idx == FINE ||
@@ -626,10 +687,10 @@ static void item_write(Item it, int x)
 {
     if (it.kind == IT_V) {
         CURRENT.v[it.idx][it.col & 3] = (int8_t)x;
-        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
     } else if (it.kind == IT_G) {
         CURRENT.g[it.idx] = (int8_t)x;
-        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
     } else if (it.kind == IT_BEND) {
         int m = CURRENT.g[BEND_TARGETS];
         if (x)
@@ -637,19 +698,34 @@ static void item_write(Item it, int x)
         else
             m &= ~(1 << (it.col & 3));
         CURRENT.g[BEND_TARGETS] = (int8_t)m;
-        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
     } else if (it.kind == IT_EXTCC) {
         bank.extcc[it.col & 3] = (uint8_t)x;
-        bank_v3_touch_cc(&bank);
+        bank_v4_touch_cc(&bank);
     } else if (it.kind == IT_FX) {
         CURRENT.fx[it.idx] = (int8_t)x;
-        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
     } else if (it.kind == IT_MSRC) {
         CURRENT.msrc[it.idx][it.col & 3] = (int8_t)x;
-        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
     } else if (it.kind == IT_MDEPTH) {
         CURRENT.mdepth[it.idx][it.col & 3] = (int8_t)x;
-        bank_v3_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_ENV_VEL) {
+        CURRENT.env_vel[it.col & 3] = (int8_t)x;
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_ENV_KEY) {
+        CURRENT.env_key[it.col & 3] = (int8_t)x;
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_AMP_VEL) {
+        CURRENT.amp_vel = (int8_t)x;
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_LFO_RSRC) {
+        CURRENT.lfo_rsrc[it.col & 3] = (int8_t)x;
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+    } else if (it.kind == IT_LFO_RDEPTH) {
+        CURRENT.lfo_rdepth[it.col & 3] = (int8_t)x;
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
     }
 }
 static int edit_step(int enc, Item it, int delta, int fine)
@@ -723,8 +799,12 @@ static void select_move(int d)
 {
     if (!d)
         return;
-    pr_ui.sel_state = 0;
-    pr_ui.source = 0;
+    /* ENV SELECT changes E1..E4 without leaving Response. Other rows/pages
+     * keep their existing VALUE reset semantics. */
+    if (pr_ui.screen != S_ENV || pr_ui.sel_state == 0) {
+        pr_ui.sel_state = 0;
+        pr_ui.source = 0;
+    }
     if ((pr_ui.btn & BIT(B_SEL)) != 0)
         pr_ui.sel_used = 1;
     if (screen_is_glo(pr_ui.screen)) {
@@ -753,6 +833,8 @@ static void edit_dial(int i, int delta)
     if (held)
         pr_ui.sel_used = 1;
     Item it = cell_item(i);
+    if (it.kind == IT_NONE)
+        return; /* inactive K3/K4 (and K2..K4 on Amp Velocity) never take focus */
     int oldfocus = pr_ui.focus;
     pr_ui.focus = i;
     pr_ui.announce = 1;
@@ -842,6 +924,9 @@ static void pr_input(void)
             int base = (pr_ui.sel_prev >= 0 && pr_ui.sel_prev < nst) ? pr_ui.sel_prev : 0;
             pr_ui.sel_state = pr_ui.sel_used ? base : (base + 1) % nst;
         }
+        int fc = focus_count(pr_ui.screen);
+        if (pr_ui.focus >= fc)
+            pr_ui.focus = fc - 1;
         pr_ui.source = pr_ui.sel_state != 0;
         if (nst) {
             pr_ui.redraw = ALL;
@@ -856,7 +941,7 @@ static void pr_input(void)
     d = plat_enc(EN_ALGO);
     if (d) {
         gesture = 1;
-        int old = pr_ui.focus, next = wrap_row(pr_ui.focus + d, 4);
+        int old = pr_ui.focus, next = wrap_row(pr_ui.focus + d, focus_count(pr_ui.screen));
         pr_ui.focus = next;
         pr_ui.announce = 1;
         pr_ui.redraw |= TITLE | GRAPH | CAPTION | (DIAL << old) | (DIAL << next);
@@ -884,7 +969,7 @@ static void pr_input(void)
     if (gesture)
         pr_input_seq++;
     if (down & BIT(B_SAVE)) {
-        int rc = bank_v3_save_io(&bank, &bank_store_io);
+        int rc = bank_v4_save_io(&bank, &bank_store_io);
         pr_ui.dirty = bank.dirty;
         if (rc < 0) {
             bank_save_err++;
@@ -1051,6 +1136,16 @@ static int param_code(Item it)
         return 250 + it.idx;
     if (it.kind == IT_MDEPTH)
         return 260 + it.idx;
+    if (it.kind == IT_ENV_VEL)
+        return 270 + it.col;
+    if (it.kind == IT_ENV_KEY)
+        return 280 + it.col;
+    if (it.kind == IT_AMP_VEL)
+        return 290;
+    if (it.kind == IT_LFO_RSRC)
+        return 300 + it.col;
+    if (it.kind == IT_LFO_RDEPTH)
+        return 310 + it.col;
     return -1;
 }
 int app_expect(const char *what, int *got)
@@ -1079,7 +1174,20 @@ int app_expect(const char *what, int *got)
         *got = pr_ui.fx_last;
     else if (!strcmp(what, "glo"))
         *got = pr_ui.glo_last;
-    else if (!strcmp(what, "cell0"))
+    else if (!strncmp(what, "env", 3) && strlen(what) == 5 &&
+             what[3] >= '1' && what[3] <= '4') {
+        /* Host-only direct matrix probes: env1a..env4r, independently of the
+         * current SELECT row and physical focus. */
+        int phase;
+        switch (what[4]) {
+        case 'a': phase = 0; break;
+        case 'd': phase = 1; break;
+        case 's': phase = 2; break;
+        case 'r': phase = 3; break;
+        default: return 0;
+        }
+        *got = CURRENT.v[env_params[phase]][what[3] - '1'];
+    } else if (!strcmp(what, "cell0"))
         *got = item_raw(cell_item(0));
     else if (!strcmp(what, "cell1"))
         *got = item_raw(cell_item(1));
@@ -1112,7 +1220,17 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "voices"))
         *got = voice_count;
     else if (!strcmp(what, "bankver"))
-        *got = (int)BANK_VERSION_V3;
+        *got = (int)BANK_VERSION_V4;
+    else if (!strcmp(what, "ampvel"))
+        *got = CURRENT.amp_vel;
+    else if (!strncmp(what, "envvel", 6) && what[6] >= '1' && what[6] <= '4' && what[7] == '\0')
+        *got = CURRENT.env_vel[what[6] - '1'];
+    else if (!strncmp(what, "envkey", 6) && what[6] >= '1' && what[6] <= '4' && what[7] == '\0')
+        *got = CURRENT.env_key[what[6] - '1'];
+    else if (!strncmp(what, "lforatesrc", 10) && what[10] >= '1' && what[10] <= '4' && what[11] == '\0')
+        *got = CURRENT.lfo_rsrc[what[10] - '1'];
+    else if (!strncmp(what, "lforatedep", 10) && what[10] >= '1' && what[10] <= '4' && what[11] == '\0')
+        *got = CURRENT.lfo_rdepth[what[10] - '1'];
     else if (!strcmp(what, "cc1"))
         *got = bank.extcc[0];
     else if (!strcmp(what, "cc2"))
@@ -1134,7 +1252,7 @@ int app_expect(const char *what, int *got)
     else if (!strcmp(what, "synced"))
         *got = revision == applied;
     else if (!strcmp(what, "snapshot"))
-        *got = revision != 0 && memcmp(&mailbox[revision & 1].patch, &CURRENT, sizeof(PatchV3)) == 0 &&
+        *got = revision != 0 && memcmp(&mailbox[revision & 1].patch, &CURRENT, sizeof(PatchV4)) == 0 &&
                memcmp(mailbox[revision & 1].extcc, bank.extcc, 4) == 0;
     else if (!strcmp(what, "splash"))
         *got = pr_sp.state;
@@ -1168,10 +1286,12 @@ int app_expect(const char *what, int *got)
         *got = (unsigned char)CURRENT.name[0];
     else if (!strcmp(what, "patch3size"))
         *got = (int)sizeof(PatchV3);
-    else if (!strcmp(what, "bank3size"))
-        *got = (int)sizeof(BankV3);
-    else if (!strcmp(what, "groupobjsize"))
-        *got = (int)sizeof(GroupObj);
+    else if (!strcmp(what, "patch4size"))
+        *got = (int)sizeof(PatchV4);
+    else if (!strcmp(what, "bank4size"))
+        *got = (int)sizeof(BankV4);
+    else if (!strcmp(what, "groupobjsize") || !strcmp(what, "groupobj4size"))
+        *got = (int)sizeof(GroupObjV4);
     else if (!strcmp(what, "groupdirty"))
         *got = (int)bank.group_dirty;
     else
@@ -1209,6 +1329,41 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         printf("  ok failsave at %d\n", host_save_fail_at);
         return 1;
     }
+    if (!strcmp(cmd, "setv4")) {
+        /* Test-only writer for migration/storage coverage. ENV/Amp gestures are
+         * tested in response.txt; LFO Rate UI arrives separately in P2.3.
+         * setv4 FIELD COL VAL with FIELD ev|ek|ls|ld (COL 0..3) or av (Amp Velocity). */
+        int v = atoi(b), x = atoi(c);
+        if (!strcmp(a, "av") && v == 0) {
+            if (x < 0 || x > 100) {
+                printf("FAIL setv4 av range 0..100\n");
+                return 1;
+            }
+            CURRENT.amp_vel = (int8_t)x;
+        } else if (v >= 0 && v < 4) {
+            if (!strcmp(a, "ev") && x >= -100 && x <= 100)
+                CURRENT.env_vel[v] = (int8_t)x;
+            else if (!strcmp(a, "ek") && x >= -100 && x <= 100)
+                CURRENT.env_key[v] = (int8_t)x;
+            else if (!strcmp(a, "ls") && (x == NONE || (x >= E1 && x <= X4)))
+                CURRENT.lfo_rsrc[v] = (int8_t)x;
+            else if (!strcmp(a, "ld") && x >= -100 && x <= 100)
+                CURRENT.lfo_rdepth[v] = (int8_t)x;
+            else {
+                printf("FAIL setv4 domain %s %d %d\n", a, v, x);
+                return 1;
+            }
+        } else {
+            printf("FAIL setv4 field/col %s %d\n", a, v);
+            return 1;
+        }
+        bank_v4_touch_group(&bank, (uint32_t)((pr_ui.slot & 127) >> 4));
+        pr_ui.dirty = bank.dirty;
+        pr_ui.redraw |= HEADER;
+        publish();
+        printf("  ok setv4 %s %d = %d\n", a, v, x);
+        return 1;
+    }
     if (strcmp(cmd, "setcc"))
         return 0;
     int i = atoi(a), v = atoi(b);
@@ -1217,7 +1372,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         return 1;
     }
     bank.extcc[i - 1] = (uint8_t)v;
-    bank_v3_touch_cc(&bank);
+    bank_v4_touch_cc(&bank);
     pr_ui.dirty = bank.dirty;
     pr_ui.redraw |= HEADER;
     publish();
@@ -1227,9 +1382,9 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
 #endif
 
 #ifdef PLAT_HOST
-/* Read-only test hooks for WASM/host verification of the production BankV3 RAM image. */
+/* Read-only test hooks for WASM/host verification of the production BankV4 RAM image. */
 void *app_bank3_ram_ptr(void) { return (void *)&bank; }
-uint32_t app_bank3_ram_size(void) { return (uint32_t)sizeof(BankV3); }
+uint32_t app_bank3_ram_size(void) { return (uint32_t)sizeof(BankV4); }
 int app_bank3_load_kind(void) { return bank_load_kind; }
 int app_test_slot_ui(void) { return (int)pr_ui.slot; }
 int app_test_source_ui(void) { return (int)pr_ui.source; }

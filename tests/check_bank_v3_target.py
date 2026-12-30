@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PRISME 03 lot 11 — production pi32v2 target bank/preset/storage tests in fm1-live.
+"""PRISME 03 (lot 11, updated for P2.1 bank v4) — production pi32v2 target bank/preset/storage tests in fm1-live.
 
 Runs the PRODUCTION firmware built by `make strict` (`prisme/build/prisme.fwsc`, no test
 CC hooks in target code) on the real compiled fm1-base `device/storage.c` and emulated
@@ -44,10 +44,16 @@ PROD_ELF = ROOT / "prisme/build/prisme.elf"
 
 STORE_MAP = [0xFC000, 0xDC000, 0xDE000] + [0x97000 + 0x2000 * g for g in range(8)] + \
             [0xA7000 + 0x2000 * g for g in range(8)]
-PATCH3 = 137
-GROUP_BYTES = 2208
-BANK3_BYTES = 17780
-USER_BYTES = 128 * PATCH3 + 4  # 17540
+PATCH4 = 154
+GROUP_BYTES = 2480
+BANK4_BYTES = 19956
+USER_BYTES = 128 * PATCH4 + 4  # 19716
+B_EXTCC = 19944
+B_ACTIVE = 19948
+B_DIRTY = 19949
+B_MIG = 19950
+B_DEG = 19951
+B_GDIRTY = 19952
 
 FIXTURE_C = r'''
 #include <stdio.h>
@@ -128,12 +134,12 @@ static int load_to_user(const char *in, const char *out_user, int print_meta)
 {
     read_chip(in);
     long f0 = flash_ops;
-    BankV3 b;
+    BankV4 b;
     memset(&b, 0, sizeof b);
-    int kind = bank_v3_load_io(&b, &IO_REAL);
+    int kind = bank_v4_load_io(&b, &IO_REAL);
     if (flash_ops != f0) { fprintf(stderr, "LOAD WROTE FLASH (%ld ops)!\n", flash_ops - f0); return 3; }
-    int valid = bank_v3_ram_valid(&b);
-    if (!valid) { fprintf(stderr, "bank_v3_ram_valid failed on load\n"); return 4; }
+    int valid = bank_v4_ram_valid(&b);
+    if (!valid) { fprintf(stderr, "bank_v4_ram_valid failed on load\n"); return 4; }
     if (out_user) {
         FILE *f = fopen(out_user, "wb");
         if (!f) return 2;
@@ -155,7 +161,7 @@ int main(int argc, char **argv)
     const char *mode = argv[1];
     if (!strcmp(mode, "load") && argc >= 4) {
         int k = load_to_user(argv[2], argv[3], 1);
-        return (k >= 0 && k <= 3) ? 0 : 2;
+        return (k >= 0 && k <= 4) ? 0 : 2;
     }
     if (!strcmp(mode, "legacy") && argc >= 5) {
         seed_base_and_protected(argv[3]);
@@ -218,10 +224,10 @@ int main(int argc, char **argv)
                 if (base_orig[a] == 0xFF) nor[a] = (uint8_t)(0x31 + ((a >> 4) & 0x3F));
         flash_ops = 0;
 
-        BankV3 b;
-        bank_v3_load_io(&b, &IO_REAL);
+        BankV4 b;
+        bank_v4_load_io(&b, &IO_REAL);
         b.extcc[0] = 11; b.extcc[1] = 44; b.extcc[2] = 70; b.extcc[3] = 99;
-        bank_v3_touch_cc(&b);
+        bank_v4_touch_cc(&b);
         for (uint32_t g = 0; g < BANK_GROUPS; g++) {
             b.group[g].p[0].v[MIX][0] = (int8_t)(40 + (int)g);
         }
@@ -229,28 +235,32 @@ int main(int argc, char **argv)
         b.group[7].p[15].v[INDEX][0] = 21; /* preset 128 custom INDEX[0] in S0 */
         b.group[7].p[15].name[0] = 'K';
         b.group[7].p[15].name[1] = '8';
-        bank_v3_touch_group(&b, 0);
-        bank_v3_touch_group(&b, 7);
+        b.group[7].p[15].env_vel[0] = -45; /* non-neutral P2.1 v4 fields on preset 128 in S0 */
+        b.group[7].p[15].lfo_rsrc[0] = L2;
+        b.group[7].p[15].lfo_rdepth[0] = 55;
+        b.group[7].p[15].amp_vel = 37;
+        bank_v4_touch_group(&b, 0);
+        bank_v4_touch_group(&b, 7);
         b.dirty = 1;
-        if (bank_v3_save_io(&b, &IO_REAL) != 1) { fprintf(stderr, "S0 SAVE 1 failed\n"); return 2; }
-        /* Second edit & SAVE so OBJ_BANK has two valid v3 manifests (A and B). */
+        if (bank_v4_save_io(&b, &IO_REAL) != 1) { fprintf(stderr, "S0 SAVE 1 failed\n"); return 2; }
+        /* Second edit & SAVE so OBJ_BANK has two valid v4 manifests (A and B). */
         b.group[2].p[3].v[INDEX][0] = -12;
-        bank_v3_touch_group(&b, 2);
-        if (bank_v3_save_io(&b, &IO_REAL) != 1) { fprintf(stderr, "S0 SAVE 2 failed\n"); return 2; }
+        bank_v4_touch_group(&b, 2);
+        if (bank_v4_save_io(&b, &IO_REAL) != 1) { fprintf(stderr, "S0 SAVE 2 failed\n"); return 2; }
         write_chip(argv[3]);
-        return load_to_user(argv[3], argv[4], 1) == 3 ? 0 : 5;
+        return load_to_user(argv[3], argv[4], 1) == 4 ? 0 : 5;
     }
     if (!strcmp(mode, "engine_settings") && argc >= 5) {
-        /* Compute expected Engine.target[4] (Settings[4]) after engine_init_v3 of slot `atoi(argv[3])`
+        /* Compute expected Engine.target[4] (Settings[4]) after engine_init_v4 of slot `atoi(argv[3])`
          * on the bank loaded from chip argv[2] -> writes sizeof(Settings)*4 bytes. */
         int kind = load_to_user(argv[2], NULL, 0);
         if (kind < 0) return 3;
-        BankV3 b;
+        BankV4 b;
         read_chip(argv[2]);
-        bank_v3_load_io(&b, &IO_REAL);
+        bank_v4_load_io(&b, &IO_REAL);
         int slot = atoi(argv[3]) & 127;
-        PatchV3 *p = &b.group[slot >> 4].p[slot & 15];
-        engine_init_v3(p);
+        PatchV4 *p = &b.group[slot >> 4].p[slot & 15];
+        engine_init_v4(p);
         engine_stop();
         FILE *f = fopen(argv[4], "wb");
         if (!f) return 2;
@@ -291,17 +301,18 @@ def elf_syms(elf: Path):
 
 def extract_bank(ram: bytes, syms: dict):
     b = syms["bank"] - 0x1C00000
-    assert b >= 0 and b + BANK3_BYTES <= len(ram)
-    raw = ram[b:b + BANK3_BYTES]
+    assert b >= 0 and b + BANK4_BYTES <= len(ram)
+    raw = ram[b:b + BANK4_BYTES]
     user = bytearray()
     for g in range(8):
         user += raw[g * GROUP_BYTES + 16:g * GROUP_BYTES + GROUP_BYTES]
-    extcc = raw[17768:17772]
+    extcc = raw[B_EXTCC:B_EXTCC + 4]
     user += extcc
+    assert len(user) == USER_BYTES
     return {
         "user": bytes(user), "raw": raw, "extcc": bytes(extcc),
-        "active_set": raw[17772], "dirty": raw[17773], "migrated": raw[17774],
-        "degraded": raw[17775], "group_dirty": struct.unpack_from("<I", raw, 17776)[0],
+        "active_set": raw[B_ACTIVE], "dirty": raw[B_DIRTY], "migrated": raw[B_MIG],
+        "degraded": raw[B_DEG], "group_dirty": struct.unpack_from("<I", raw, B_GDIRTY)[0],
     }
 
 
@@ -326,7 +337,7 @@ def floats_close(a, b, tol=2e-4):
 
 
 def name_at(bank_user: bytes, slot: int) -> str:
-    return bank_user[slot * PATCH3 + 129:slot * PATCH3 + 137].decode("ascii")
+    return bank_user[slot * PATCH4 + 129:slot * PATCH4 + 137].decode("ascii")
 
 
 def crc32(b: bytes) -> int:
@@ -447,7 +458,7 @@ def t_empty_boot(lr: LiveRunner, base_chip: bytes):
     cpath.write_bytes(blank)
     kind, expected_user, meta = fixture_load(cpath, "empty_factory")
     assert kind == 0, f"fixture empty load kind={kind}"
-    assert r["bank"]["user"] == expected_user, "target factory BankV3 user bytes != host production model"
+    assert r["bank"]["user"] == expected_user, "target factory BankV4 user bytes != host production model"
     assert r["bank"]["extcc"] == bytes([1, 2, 11, 64])
     assert (r["bank"]["dirty"], r["bank"]["migrated"], r["bank"]["degraded"]) == (0, 0, 0)
     names = [name_at(r["bank"]["user"], s) for s in range(128)]
@@ -478,14 +489,14 @@ def t_migration_and_save(lr: LiveRunner, base_chip: bytes, label: str, fix_mode:
 
     # Explicit physical SAVE button after migration.
     r_save = lr.run(f"{label}_save_keys", chip_in, 3600, keys="1500:SAVE,1620:SAVE^")
-    assert r_save["flash_ops"] == 91, f"{label}: expected 91 flash ops for first migration SAVE, got {r_save['flash_ops']}"
+    assert r_save["flash_ops"] == 99, f"{label}: expected 99 flash ops for first migration SAVE, got {r_save['flash_ops']}"
     assert (r_save["bank"]["dirty"], r_save["bank"]["migrated"], r_save["bank"]["degraded"]) == (0, 0, 0)
     changed = [off for off in range(0, 0x100000, 0x1000)
                if chip_in[off:off + 0x1000] != r_save["flash"][off:off + 0x1000]]
     exp_sectors = sorted([0xA7000 + 0x2000 * g for g in range(8)] + [0xFD000])
     assert sorted(changed) == exp_sectors, f"{label}: changed sectors {[hex(x) for x in changed]} != {[hex(x) for x in exp_sectors]}"
     for g in range(8):
-        verify_commit_sector(r_save["flash"][0xA7000 + 0x2000 * g:0xA8000 + 0x2000 * g], 11 + g, 2208, exp_seq=1)
+        verify_commit_sector(r_save["flash"][0xA7000 + 0x2000 * g:0xA8000 + 0x2000 * g], 11 + g, GROUP_BYTES, exp_seq=1)
     slot, seq = verify_commit_sector(r_save["flash"][0xFD000:0xFE000], 0, 52, exp_seq=2)
     # Legacy OBJ_BANK copy A at 0xFC000 byte-identical, OBJ_PANEL + OBJ_BLE sectors byte-identical, protected zones identical.
     assert chip_in[0xFC000:0xFD000] == r_save["flash"][0xFC000:0xFD000], "legacy OBJ_BANK A modified!"
@@ -496,7 +507,7 @@ def t_migration_and_save(lr: LiveRunner, base_chip: bytes, label: str, fix_mode:
     post_chip_file = WORK / f"{label}_post_save_chip.bin"
     post_chip_file.write_bytes(r_save["flash"])
     kind_after, exp_saved_user, _ = fixture_load(post_chip_file, f"{label}_after_save")
-    assert kind_after == 3
+    assert kind_after == 4
     assert r_save["bank"]["user"] == exp_saved_user, "target pre-reboot RAM != host model of saved flash"
 
     # Clean reboot from saved flash on a fresh fm1-live process.
@@ -508,7 +519,7 @@ def t_migration_and_save(lr: LiveRunner, base_chip: bytes, label: str, fix_mode:
     ccmap_off = int(re.search(r"ccmap_off=(\d+)", fix("offsets")).group(1))
     ccmap_ram = r_re["ram"][lr.syms["syn"] - 0x1C00000 + ccmap_off: lr.syms["syn"] - 0x1C00000 + ccmap_off + 4]
     assert list(ccmap_ram) == expected_cc, f"engine ccmap after boot {list(ccmap_ram)} != {expected_cc}"
-    print(f"[target] {label} migration OK: 0 flash ops on boot, flash 1 MiB unchanged; SAVE -> 9 sectors/91 ops, "
+    print(f"[target] {label} migration OK: 0 flash ops on boot, flash 1 MiB unchanged; SAVE -> 9 sectors/99 ops, "
           f"legacy A kept, calibration untouched; reboot restores all 128 presets + CCs (engine ccmap verified)")
     return {"kind": exp_kind, "boot_flash_ops": 0, "save_flash_ops": r_save["flash_ops"],
             "changed_sectors": len(changed), "legacy_objbank_A_unchanged": True,
@@ -534,7 +545,7 @@ def t_corrupt_group_target(lr: LiveRunner, s0_flash: bytes):
     c_in = WORK / "corrupt_g3_in.bin"
     c_in.write_bytes(bytes(corrupted))
     kind, exp_user, _ = fixture_load(c_in, "corrupt_g3")
-    assert kind == 3, "corrupted group expected native manifest kind 3 with degraded group"
+    assert kind == 4, "corrupted group expected native v4 manifest kind 4 with degraded group"
     r = lr.run("corrupt_group_boot", bytes(corrupted), 2600, keys=None)
     assert r["flash_ops"] == 0 and r["flash"] == bytes(corrupted), "degraded load wrote flash!"
     assert r["bank"]["degraded"] == 1 and r["bank"]["dirty"] == 1 and r["bank"]["migrated"] == 0
@@ -542,8 +553,8 @@ def t_corrupt_group_target(lr: LiveRunner, s0_flash: bytes):
     assert name_at(r["bank"]["user"], g_bad * 16) == "INIT    "
     # Other groups (e.g. group 0 and group 7) keep S0 content.
     s0_user = extract_bank(lr.run("s0_check_boot_for_corrupt", s0_flash, 2200, keys=None)["ram"], lr.syms)["user"]
-    assert r["bank"]["user"][0:16 * PATCH3] == s0_user[0:16 * PATCH3], "group 0 altered by group 3 corruption"
-    assert r["bank"]["user"][7 * 16 * PATCH3:8 * 16 * PATCH3] == s0_user[7 * 16 * PATCH3:8 * 16 * PATCH3], "group 7 altered"
+    assert r["bank"]["user"][0:16 * PATCH4] == s0_user[0:16 * PATCH4], "group 0 altered by group 3 corruption"
+    assert r["bank"]["user"][7 * 16 * PATCH4:8 * 16 * PATCH4] == s0_user[7 * 16 * PATCH4:8 * 16 * PATCH4], "group 7 altered"
     assert r["bank"]["extcc"] == bytes([11, 44, 70, 99]), "extcc from manifest preserved despite group corruption"
     print("[target] corrupt group 3 (CRC broken on both A/B) OK: 0 flash writes, degraded=1 dirty=1 in RAM, "
           "group 3 INIT in RAM while groups 0/7 and CCs intact")
@@ -575,13 +586,13 @@ def t_gestures_target(lr: LiveRunner, base_chip: bytes):
     # 2. Wrap to preset 128 (slot 127), edit K1 there, SAVE, reboot -> persisted, and plays MIDI notes
     r2 = lr.run("nav_slot128_edit_save", blank, 4200,
                 keys="1200:e6:-1,1300:e0:+1,1400:e2:+9,1900:SAVE,2020:SAVE^")
-    assert r2["ui"]["slot"] == 127 and r2["bank"]["dirty"] == 0 and r2["flash_ops"] == 91
-    idx128 = r2["bank"]["user"][127 * PATCH3 + 0]  # INDEX[0] of slot 127 (int8)
+    assert r2["ui"]["slot"] == 127 and r2["bank"]["dirty"] == 0 and r2["flash_ops"] == 99
+    idx128 = r2["bank"]["user"][127 * PATCH4 + 0]  # INDEX[0] of slot 127 (int8)
     idx128 = struct.unpack("<b", bytes([idx128]))[0]
     assert idx128 != 0, f"slot 128 edited INDEX[0] still initial 0 (got {idx128})"
     r2b = lr.run("nav_slot128_reboot", r2["flash"], 2800, keys=None)
     assert r2b["flash_ops"] == 0
-    idx_after = struct.unpack("<b", bytes([r2b["bank"]["user"][127 * PATCH3]]))[0]
+    idx_after = struct.unpack("<b", bytes([r2b["bank"]["user"][127 * PATCH4]]))[0]
     assert idx_after == idx128, f"slot 128 edit lost on reboot ({idx_after} != {idx128})"
     # Play MIDI chord on preset 128 (wrap from boot slot 0 with e6 -1)
     r2c = lr.run("slot128_audio_play", r2["flash"], 3600,
@@ -637,14 +648,14 @@ def t_power_cuts_target(lr: LiveRunner, s0_flash: bytes, s0_user: bytes, jobs: i
     r_s0b = lr.run("pc_s0_canonical_boot", s0_flash, 2400, keys=None)
     assert r_s0b["flash_ops"] == 0 and r_s0b["bank"]["user"] == s0_user
 
-    # Scenario A: first SAVE after boot -> writes all 8 inactive groups + manifest = 91 flash ops.
-    # Cut at EVERY flash op 1..91; expected post-cut state is S0.
+    # Scenario A: first SAVE after boot -> writes all 8 inactive v4 groups + manifest = 99 flash ops.
+    # Cut at EVERY flash op 1..99; expected post-cut state is S0.
     keys_a = "1200:e0:+1,1300:e2:+7,1750:SAVE,1870:SAVE^"  # HOME Perform -> PM Amount -> INDEX edit
     bench_a = 5400
 
-    # Scenario B: after SAVE #1 (91 ops to set 1), set 0 lags group 0. A CC edit #1 + SAVE #2 syncs group 0
-    # to set 0 (1 group + manifest = 14 ops -> cumulative 105 ops). Once both sets are fully synced,
-    # CC edit #2 + SAVE #3 writes ONLY OBJ_BANK manifest (3 flash ops -> cumulative 108 ops).
+    # Scenario B: after SAVE #1 (99 ops to set 1), set 0 lags group 0. A CC edit #1 + SAVE #2 syncs group 0
+    # to set 0 (1 group + manifest = 15 ops -> cumulative 114 ops). Once both sets are fully synced,
+    # CC edit #2 + SAVE #3 writes ONLY OBJ_BANK manifest (3 flash ops -> cumulative 117 ops).
     keys_b_mid = ("1200:e0:+1,1300:e2:+5,1600:SAVE,1720:SAVE^,2100:GLO,2160:GLO^,2250:e0:+3,"
                   "2450:e3:+1,2750:SAVE,2870:SAVE^")
     keys_b_full = keys_b_mid + ",3100:e3:+1,3400:SAVE,3520:SAVE^"
@@ -652,7 +663,7 @@ def t_power_cuts_target(lr: LiveRunner, s0_flash: bytes, s0_user: bytes, jobs: i
     bench_b = 4800
 
     r_bmid_unc = lr.run("pc_b_mid_uncut", s0_flash, bench_b, keys=keys_b_mid)
-    assert r_bmid_unc["flash_ops"] == 105, f"mid cumulative flash ops expected 105 (91+14), got {r_bmid_unc['flash_ops']}"
+    assert r_bmid_unc["flash_ops"] == 114, f"mid cumulative flash ops expected 114 (99+15), got {r_bmid_unc['flash_ops']}"
     r_bmid_re = lr.run("pc_b_mid_reboot", r_bmid_unc["flash"], 2400, keys=None)
     s_mid_user = r_bmid_re["bank"]["user"]
     assert r_bmid_re["flash_ops"] == 0
@@ -660,13 +671,13 @@ def t_power_cuts_target(lr: LiveRunner, s0_flash: bytes, s0_user: bytes, jobs: i
     scenarios = [
         {
             "name": "full_8group_first_save", "keys": keys_a, "bench": bench_a,
-            "expected_clean_ops": 91, "cuts": list(range(1, 92)),
+            "expected_clean_ops": 99, "cuts": list(range(1, 100)),
             "expected_after_cut_user": s0_user, "expected_recovery_user": None,  # filled after uncut
             "rec_keys": keys_a,
         },
         {
             "name": "manifest_only_cc_save", "keys": keys_b_full, "bench": bench_b,
-            "expected_clean_ops": 108, "cuts": [106, 107, 108],
+            "expected_clean_ops": 117, "cuts": [115, 116, 117],
             "expected_after_cut_user": s_mid_user, "expected_recovery_user": None,
             "rec_keys": keys_b_rec,
         },

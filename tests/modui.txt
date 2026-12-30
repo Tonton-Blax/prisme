@@ -1017,7 +1017,7 @@ expect synced 1
 expect snapshot 1
 reboot
 wait 400
-expect loadkind 3
+expect loadkind 4
 expect degraded 0
 expect store_tries 12
 expect store_writes 11

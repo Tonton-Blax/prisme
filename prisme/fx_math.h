@@ -90,6 +90,25 @@ static inline __attribute__((always_inline)) float fx_sin_turn(float t)
     return q >= 2 ? -s : s;
 }
 
+/* Same polynomial as fx_sin_turn for a phase already wrapped to [0, 1):
+ * skips the unreachable floor/negative reduction. Bit-identical in range. */
+static inline __attribute__((always_inline)) float fx_sin_turn_unit(float t)
+{
+    float x, f, a, a2, s;
+    int q;
+    x = t * 4.f;
+    q = (int)x;
+    if (q > 3)
+        q = 3;
+    f = x - (float)q;
+    if (q & 1)
+        f = 1.f - f;
+    a = f * 1.57079632679f;
+    a2 = a * a;
+    s = a * (1.f + a2 * (-1.f / 6.f + a2 * (1.f / 120.f + a2 * (-1.f / 5040.f))));
+    return q >= 2 ? -s : s;
+}
+
 static inline __attribute__((always_inline)) float fx_smooth(float cur, float target, float k)
 {
     cur += (target - cur) * k;
@@ -118,6 +137,23 @@ static inline __attribute__((always_inline)) float fx_read_ring(const float *buf
         pos -= (float)n;
     if (pos < 0.f)
         pos = 0.f;
+    i0 = (int)pos;
+    frac = pos - (float)i0;
+    i1 = i0 + 1;
+    if (i1 >= n)
+        i1 = 0;
+    return buf[i0] + (buf[i1] - buf[i0]) * frac;
+}
+
+/* Caller guarantees 1 < delay < n - 2 (Chorus and Plate C state ranges):
+ * skips the clamp/wrap tests that can never fire, same interpolation. */
+static inline __attribute__((always_inline)) float fx_read_ring_fast(const float *buf, int w, int n, float delay)
+{
+    float pos = (float)w - delay;
+    int i0, i1;
+    float frac;
+    if (pos < 0.f)
+        pos += (float)n;
     i0 = (int)pos;
     frac = pos - (float)i0;
     i1 = i0 + 1;

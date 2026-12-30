@@ -9,6 +9,21 @@ const PAGE_URL = process.env.PRISME_HTML
 const SHOT_DIR = process.env.PRISME_SHOT_DIR || 'prisme/build';
 const STORE_KEY = process.env.PRISME_STORE_KEY || 'prisme-emu-store';
 const PRODUCTION_STORE_KEY = 'prisme-emu-store';
+const PROTOTYPE1_STORE_KEY = 'prisme-03-prototype-1-store';
+const LEGACY_STORE_KEYS = [PRODUCTION_STORE_KEY, PROTOTYPE1_STORE_KEY];
+const VERSION_LABEL = process.env.PRISME_VERSION_LABEL || '03 prototype';
+
+function legacyCollisionInit() {
+  const entries = LEGACY_STORE_KEYS.filter(k => k !== STORE_KEY)
+    .map(k => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify('SENTINEL:' + k)});`)
+    .join('\n');
+  return entries ? `(() => {
+    if (!sessionStorage.getItem('prisme-prototype-sentinel')) {
+      ${entries}
+      sessionStorage.setItem('prisme-prototype-sentinel', '1');
+    }
+  })()` : null;
+}
 
 function watch(page, errors, requests, failed) {
   page.on('console', m => { if (m.type() === 'error') console.log('page console error:', m.text()); });
@@ -71,9 +86,9 @@ function v1BankBase64(index0) {
   return b.toString('base64');
 }
 
-function assertV3ManifestPayload(buf, expectedCc) {
+function assertV4ManifestPayload(buf, expectedCc) {
   assert.equal(buf.length, 52, 'manifest payload is 52 B');
-  assert.equal(buf.readUInt32LE(0), 0x50525303, 'manifest version 0x50525303');
+  assert.equal(buf.readUInt32LE(0), 0x50525304, 'manifest version 0x50525304 (PRS4)');
   assert.equal(buf.readUInt32LE(4), 52, 'manifest bytes field 52');
   const aset = buf.readUInt32LE(8);
   assert(aset === 0 || aset === 1, 'active_set 0 or 1');
@@ -92,12 +107,7 @@ function assertV3ManifestPayload(buf, expectedCc) {
   try {
     // ---- 1. Offline file:// start, play, edit, SAVE and reload ----
     {
-      const collisionInit = STORE_KEY === PRODUCTION_STORE_KEY ? null : `(() => {
-        if (!sessionStorage.getItem('prisme-prototype-sentinel')) {
-          localStorage.setItem(${JSON.stringify(PRODUCTION_STORE_KEY)}, 'PRISME-02-PRODUCTION-SENTINEL');
-          sessionStorage.setItem('prisme-prototype-sentinel', '1');
-        }
-      })()`;
+      const collisionInit = legacyCollisionInit();
       const { context, page, errors, requests, failed } = await open(browser, collisionInit);
       assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
       const guide = await page.locator('.help').innerText();
@@ -105,9 +115,16 @@ function assertV3ManifestPayload(buf, expectedCc) {
                           'EDIT', 'OSC / PD', 'Filter / Chorus / Plate', 'Cutoff Sources',
                           'Index Control', 'Chorus A (Double)', 'Plate C (22.05 kHz)',
                           'runs after Chorus', 'filters only the wet signal', 'exact Mix 0 bypass',
-                          'GLO · MIDI', 'Enable MIDI input'])
+                          'GLO · MIDI', 'Enable MIDI input', 'chooses E1–E4 with wrap-around and recall',
+                          'K1–K4 edit Attack, Decay, Sustain and Release',
+                          'moves the phase focus without changing the sound', 'ADSR/Response',
+                          'K1 Velocity', 'K2 Key Follow', 'K1 Amp Velocity',
+                          'Rate Source', 'Rate Depth', '±4 octaves', 'retained on OFF'])
         assert(guide.includes(word), 'help missing: ' + word);
-      assert((await page.locator('header').innerText()).includes('03 prototype'), 'help version is not 03 prototype');
+      const headerText = await page.locator('header').innerText();
+      assert(headerText.includes(VERSION_LABEL), 'help version is not ' + VERSION_LABEL);
+      assert(headerText.includes('Synthé Spree'), 'header missing Synthé Spree');
+      assert((await page.title()).includes('Synthé Spree'), 'title missing Synthé Spree');
       assert((await page.locator('text=Credits and licences').count()) === 1);
       const boot = await lcd(page);
       await page.keyboard.down('p');
@@ -134,9 +151,11 @@ function assertV3ManifestPayload(buf, expectedCc) {
       await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
       await page.waitForTimeout(700);
       assert(await page.evaluate(k => !!localStorage.getItem(k), STORE_KEY));
-      if (STORE_KEY !== PRODUCTION_STORE_KEY)
-        assert.equal(await page.evaluate(k => localStorage.getItem(k), PRODUCTION_STORE_KEY),
-          'PRISME-02-PRODUCTION-SENTINEL', 'production store key was written by prerelease');
+      for (const key of LEGACY_STORE_KEYS) {
+        if (key === STORE_KEY) continue;
+        assert.equal(await page.evaluate(k => localStorage.getItem(k), key), `SENTINEL:${key}`,
+          `legacy store key ${key} was written by prerelease`);
+      }
       assert.notEqual(await lcd(page), boot);
       assert.deepEqual(errors, []);
       assert.deepEqual(failed, []);
@@ -328,7 +347,7 @@ function assertV3ManifestPayload(buf, expectedCc) {
     }
 
 
-    // ---- 4. v1 web bank in localStorage migrates in RAM without implicit write, SAVE commits v3, reloads ----
+    // ---- 4. v1 web bank in localStorage migrates in RAM without implicit write, SAVE commits v4, reloads ----
     {
       const { context, page, errors, requests, failed } = await open(browser);
       const old = v1BankBase64(41);
@@ -354,34 +373,38 @@ function assertV3ManifestPayload(buf, expectedCc) {
       const saved = JSON.parse(savedRaw);
       const keys = Object.keys(saved);
       assert.equal(keys.length, 9, 'SAVE publishes manifest + 8 groups = 9 localStorage entries: ' + keys);
-      const aset = assertV3ManifestPayload(Buffer.from(saved['0'], 'base64'), [1, 2, 11, 64]);
+      const aset = assertV4ManifestPayload(Buffer.from(saved['0'], 'base64'), [1, 2, 11, 64]);
       for (let g = 0; g < 8; g++) {
         const k = String(3 + 8 * aset + g);
         assert(saved[k], 'active group key present: ' + k);
         const go = Buffer.from(saved[k], 'base64');
-        assert.equal(go.length, 2208);
-        assert.equal(go.readUInt32LE(0), 0x50524733, 'group magic PRG3');
+        assert.equal(go.length, 2480, 'v4 group object is 2480 B');
+        assert.equal(go.readUInt32LE(0), 0x50524734, 'group magic PRG4');
+        assert.equal(go.readUInt16LE(4), 4, 'group format version 4');
       }
       const g0 = Buffer.from(saved[String(3 + 8 * aset)], 'base64');
       assert.equal(g0[16], 41, 'group 0 preset 0 INDEX[0] = 41 inside GroupObj payload');
       assert.equal(g0.subarray(16 + 129, 16 + 137).toString('ascii'), 'GLASS   ');
-      assert.equal(g0.subarray(16 + 4 * 137 + 129, 16 + 4 * 137 + 137).toString('ascii'), 'INIT    ');
+      assert.equal(g0.subarray(16 + 4 * 154 + 129, 16 + 4 * 154 + 137).toString('ascii'), 'INIT    ');
+      assert.equal(g0[16 + 153], 100, 'v4 amp_vel default 100 stored at offset 153');
+      assert.deepEqual([...g0.subarray(16 + 137, 16 + 153)], new Array(16).fill(0), 'v4 signed/source fields 0 at 137..152');
 
       await page.reload();
       await page.click('#go');
       await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
       await page.waitForTimeout(900);
       const bAfter = await bank(page);
-      assert.equal(bAfter.loadKind, 3, 'reloaded as native v3');
+      assert.equal(bAfter.loadKind, 4, 'reloaded as native v4');
+      assert.equal(bAfter.cur.ampVel, 100, 'v4 ampVel default 100 after reload');
       assert.equal(bAfter.migrated, 0);
       assert.equal(bAfter.dirty, 0);
       assert.equal(bAfter.cur.index0, 41, 'preset 0 survives reload');
       assert.equal(await page.evaluate(key => localStorage.getItem(key), STORE_KEY), savedRaw,
-        'clean v3 reload did not rewrite localStorage');
+        'clean v4 reload did not rewrite localStorage');
       assert.deepEqual(errors, []);
       assert.deepEqual(failed, []);
       assert(requests.every(u => u.startsWith('file:') || u.startsWith('data:')));
-      console.log('Chrome old v1 web bank migration -> RAM only -> SAVE v3 (52 B manifest + 8 groups) -> reload OK');
+      console.log('Chrome old v1 web bank migration -> RAM only -> SAVE v4 (52 B manifest + 8x2480 B groups) -> reload OK');
       await context.close();
     }
 
@@ -480,7 +503,7 @@ function assertV3ManifestPayload(buf, expectedCc) {
       await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
       await page.waitForTimeout(900);
       b = await bank(page);
-      assert.equal(b.loadKind, 3, 'Chrome reload native v3');
+      assert.equal(b.loadKind, 4, 'Chrome reload native v4');
       assert.equal(b.s128.index0, savedIdx128, 'preset 128 edit survived Chrome SAVE + reload');
       assert.notEqual(b.s128.index0, beforeIdx, 'persisted slot 128 differs from initial INIT value');
       assert.deepEqual(errors, []);
@@ -505,14 +528,14 @@ function assertV3ManifestPayload(buf, expectedCc) {
       await pressHold(a.page, a.page.getByRole('button', { name: /^SAVE/i }));
       await a.page.waitForTimeout(1700);
       const validRaw = await a.page.evaluate(k => localStorage.getItem(k), STORE_KEY);
-      // Reload once so the browser boots natively from that saved v3 store (loadKind 3, 0 store writes).
+      // Reload once so the browser boots natively from that saved v4 store (loadKind 4, 0 store writes).
       await a.page.reload();
       await a.page.click('#go');
       await a.page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
       await a.page.waitForTimeout(900);
       const cleanLoad = await a.page.evaluate(() => window.__lastLoadStore);
       const bClean = await bank(a.page);
-      assert(bClean && bClean.loadKind === 3);
+      assert(bClean && bClean.loadKind === 4);
       assert.equal(bClean.storeWrites, 0, 'clean v3 boot from saved store writes nothing');
       const validObj = JSON.parse(validRaw);
       const validKeys = Object.keys(validObj).map(Number).sort((x, y) => x - y);
@@ -563,7 +586,7 @@ function assertV3ManifestPayload(buf, expectedCc) {
 
       const pbank = await bank(page6, { objs: [1, 2, overObj, overObj2, nonStrObj] });
       assert(pbank, 'bank probe responded');
-      assert.equal(pbank.loadKind, 3, 'valid v3 manifest still loaded despite 0-aliasing poison keys');
+      assert.equal(pbank.loadKind, 4, 'valid v4 manifest still loaded despite 0-aliasing poison keys');
       assert.equal(pbank.degraded, 0, 'no group degraded by poison');
       assert.equal(pbank.dirty, 0);
       assert.equal(pbank.cur.index0, bClean.cur.index0, 'current preset value identical to clean saved bank');
@@ -603,7 +626,7 @@ function assertV3ManifestPayload(buf, expectedCc) {
       for (const k of Object.keys(afterSaveObj))
         assert(/^(0|[1-9][0-9]*)$/.test(k) && Number(k) < 19, 'post-SAVE canonical key ' + k);
       assert(!Object.hasOwn(afterSaveObj, '99') && !Object.hasOwn(afterSaveObj, '00'), 'poison keys purged after SAVE');
-      assertV3ManifestPayload(Buffer.from(afterSaveObj['0'], 'base64'), [1, 2, 11, 64]);
+      assertV4ManifestPayload(Buffer.from(afterSaveObj['0'], 'base64'), [1, 2, 11, 64]);
 
       assert.deepEqual(errors6, []);
       assert.deepEqual(failed6, []);
@@ -626,6 +649,126 @@ function assertV3ManifestPayload(buf, expectedCc) {
       assert.deepEqual(c.errors, []);
       console.log('Chrome corrupt localStorage JSON safe boot OK');
       await c.context.close();
+    }
+
+    // ---- 7. P2.1: real Chrome v3 bank in localStorage (active_set 0 and 1) migrates in RAM only, SAVE v4 on inactive set ----
+    for (const aset of [0, 1]) {
+      const target = 1 - aset;
+      const cc = [6, 21, 70, 111];
+      const m = Buffer.alloc(52);
+      m.writeUInt32LE(0x50525303, 0);
+      m.writeUInt32LE(52, 4);
+      m.writeUInt32LE(aset, 8);
+      m.writeUInt32LE(300 + aset, 12);
+      m.set(cc, 16);
+      const v3objs = {};
+      for (let g = 0; g < 8; g++) {
+        const gg = 50 + 4 * g + aset;
+        m.writeUInt32LE(gg, 20 + 4 * g);
+        const go = Buffer.alloc(2208);
+        go.writeUInt32LE(0x50524733, 0);
+        go.writeUInt16LE(3, 4);
+        go.writeUInt16LE(g, 6);
+        go.writeUInt32LE(aset, 8);
+        go.writeUInt32LE(gg, 12);
+        for (let k = 0; k < 16; k++) {
+          const s = g * 16 + k, o = 16 + k * 137;
+          go.fill(0x20, o + 129, o + 137); // space-padded 8-byte ASCII name
+          go[o] = ((s * 5) % 151) - 75;    // INDEX[0] in -75..75
+          go[o + 97] = 9;                  // msrc[0][0] = L1 (control source)
+          go[o + 109] = 17;                // mdepth[0][0] = 17 ST
+          go[o + 121] = 30;                // fx[0] = 30
+        }
+        // Distinctive slot 0 and slot 128 markers.
+        const name0 = ('V3WEB' + aset + '  ').slice(0, 8);
+        go.fill(Buffer.from(name0, 'ascii'), 16 + 129, 16 + 137);
+        go[16] = 37;
+        const name127 = ('V3END' + aset + '  ').slice(0, 8);
+        const o127 = 16 + 15 * 137;
+        go.fill(Buffer.from(name127, 'ascii'), o127 + 129, o127 + 137);
+        go[o127] = 256 - 66; // -66 as int8
+        v3objs[String(3 + 8 * aset + g)] = go.toString('base64');
+      }
+      const initStore = { '0': m.toString('base64'), ...v3objs };
+      const initRaw = JSON.stringify(initStore);
+
+      const { context, page, errors, requests, failed } = await open(browser);
+      await page.evaluate(([k, raw]) => localStorage.setItem(k, raw), [STORE_KEY, initRaw]);
+      await page.reload();
+      await page.click('#go');
+      await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(900);
+
+      // Untouched in localStorage before SAVE; 128 v3 sounds and CCs preserved in RAM; v4 defaults neutral.
+      assert.equal(await page.evaluate(k => localStorage.getItem(k), STORE_KEY), initRaw,
+        `v3 localStorage untouched before SAVE (aset=${aset})`);
+      const b0 = await bank(page, { slot: 127 });
+      assert(b0 && b0.loadKind === 3, 'v3 web migration loadKind = 3: ' + JSON.stringify(b0));
+      assert.equal(b0.migrated, 1);
+      assert.equal(b0.dirty, 0);
+      assert.equal(b0.degraded, 0);
+      assert.equal(b0.activeSet, aset, 'RAM active_set mirrors v3 manifest active_set');
+      assert.deepEqual(b0.extcc, cc, 'v3 manifest extcc preserved');
+      assert.equal(b0.cur.index0, 37);
+      assert.equal(b0.cur.name, ('V3WEB' + aset + '  '));
+      assert.equal(b0.cur.msrc0, 9, 'probe msrc0 offset 97 preserved from v3');
+      assert.equal(b0.cur.fx0, 30, 'probe fx0 offset 121 preserved from v3');
+      assert.deepEqual(b0.cur.envVel, [0, 0, 0, 0]);
+      assert.equal(b0.cur.ampVel, 100);
+      assert.equal(b0.s128.index0, -66, 'v3 preset 128 value preserved in RAM');
+      assert.equal(b0.s128.name, 'V3END' + aset + '  ');
+      assert.equal(b0.s128.ampVel, 100, 'v3 preset 128 neutral ampVel');
+      assert.deepEqual(b0.s128.lfoRdepth, [0, 0, 0, 0]);
+      assert.equal(b0.storeWrites, 0, 'v3 migration boot performed 0 store writes');
+
+      // Explicit SAVE commits v4 manifest pointing at inactive set and writes v4 groups there.
+      await pressHold(page, page.getByRole('button', { name: /^SAVE/i }));
+      await page.waitForTimeout(1800);
+      const savedRaw = await page.evaluate(k => localStorage.getItem(k), STORE_KEY);
+      const saved = JSON.parse(savedRaw);
+      const asetAfter = assertV4ManifestPayload(Buffer.from(saved['0'], 'base64'), cc);
+      assert.equal(asetAfter, target, `first v4 SAVE switched active_set to inactive set ${target} (aset=${aset})`);
+      for (let g = 0; g < 8; g++) {
+        const go = Buffer.from(saved[String(3 + 8 * target + g)], 'base64');
+        assert.equal(go.length, 2480);
+        assert.equal(go.readUInt32LE(0), 0x50524734, 'saved v4 group magic PRG4');
+        assert.equal(go.readUInt16LE(4), 4);
+        assert.equal(go.readUInt32LE(8), target, 'saved group set field = inactive target set');
+        // Old active v3 set group objects in localStorage were NOT rewritten by first v4 SAVE.
+        assert.equal(saved[String(3 + 8 * aset + g)], v3objs[String(3 + 8 * aset + g)],
+          'old active v3 group object in localStorage byte-identical after first v4 SAVE');
+      }
+      const g0 = Buffer.from(saved[String(3 + 8 * target)], 'base64');
+      assert.equal(g0[16], 37);
+      assert.equal(g0.subarray(16 + 129, 16 + 137).toString('ascii'), 'V3WEB' + aset + '  ');
+      const g7 = Buffer.from(saved[String(3 + 8 * target + 7)], 'base64');
+      assert.equal(g7[16 + 15 * 154], 256 - 66, 'slot 128 v3 INDEX byte at 16 + 15*154 in v4 GroupObj');
+      assert.equal(g7[16 + 15 * 154 + 153], 100, 'slot 128 amp_vel 100 at +153 in v4 GroupObj');
+
+      // Offline reload: native v4, all values + CCs survive, clean localStorage not rewritten.
+      await page.reload();
+      await page.click('#go');
+      await page.waitForSelector('#start[hidden]', { state: 'attached', timeout: 5000 });
+      await page.waitForTimeout(900);
+      const b1 = await bank(page);
+      assert.equal(b1.loadKind, 4, 'reloaded as native v4 (kind 4)');
+      assert.equal(b1.migrated, 0);
+      assert.equal(b1.dirty, 0);
+      assert.equal(b1.degraded, 0);
+      assert.equal(b1.activeSet, target);
+      assert.equal(b1.cur.index0, 37);
+      assert.equal(b1.cur.name, 'V3WEB' + aset + '  ');
+      assert.equal(b1.cur.ampVel, 100);
+      assert.equal(b1.s128.index0, -66, 'slot 128 v3 value survived v3->v4 SAVE + reload');
+      assert.equal(b1.s128.name, 'V3END' + aset + '  ');
+      assert.deepEqual(b1.extcc, cc, 'CCs survived v3->v4 SAVE + reload');
+      assert.equal(await page.evaluate(k => localStorage.getItem(k), STORE_KEY), savedRaw,
+        'clean v4 reload did not rewrite localStorage');
+      assert.deepEqual(errors, []);
+      assert.deepEqual(failed, []);
+      assert(requests.every(u => u.startsWith('file:') || u.startsWith('data:')));
+      console.log(`Chrome v3 (active_set=${aset}) -> RAM only migration -> SAVE v4 on inactive set ${target} -> reload OK`);
+      await context.close();
     }
 
   } finally {

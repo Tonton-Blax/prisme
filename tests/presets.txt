@@ -119,7 +119,7 @@ turn SELECT 1
 expect row 1
 expect store_tries 9
 expect store_writes 9
-expect loadkind 3
+expect loadkind 4
 expect preset 1
 expect value 32
 expect dirty 0
@@ -280,7 +280,7 @@ expect cc2 74
 expect cc3 11
 expect cc4 64
 expect dirty 0
-expect loadkind 3
+expect loadkind 4
 expect store_tries 18
 midi B0 06 7F
 wait 100

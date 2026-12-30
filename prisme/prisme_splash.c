@@ -32,7 +32,7 @@
 #define P2_X 148
 #define P2_Y 86
 
-/* Mot-symbole PRISME : capitales géométriques de 30 px, graisse 6 px. */
+/* Mot-symbole SPREE : capitales géométriques de 30 px, graisse 6 px. */
 #define WORD_Y 182
 #define WORD_H 30
 #define WORD_T 6
@@ -499,7 +499,7 @@ static void draw_nodes(const ctx_t *c)
 }
 
 /* ------------------------------------------------------------------ */
-/* Mot-symbole sur mesure : PRISME (capitales géométriques rétro)       */
+/* Mot-symbole sur mesure : SPREE (capitales géométriques rétro)        */
 /* ------------------------------------------------------------------ */
 
 static void glyph_P(const ctx_t *c, int gx, int gy)
@@ -565,12 +565,11 @@ static void draw_wordmark(const ctx_t *c)
 {
     if (c->y1 <= WORD_Y || c->y0 >= WORD_Y + WORD_H)
         return;
-    glyph_P(c, 33, WORD_Y);
-    glyph_R(c, 65, WORD_Y);
-    glyph_I(c, 99, WORD_Y);
-    glyph_S(c, 113, WORD_Y);
-    glyph_M(c, 145, WORD_Y);
-    glyph_E(c, 184, WORD_Y);
+    glyph_S(c, 43, WORD_Y);
+    glyph_P(c, 76, WORD_Y);
+    glyph_R(c, 108, WORD_Y);
+    glyph_E(c, 142, WORD_Y);
+    glyph_E(c, 173, WORD_Y);
 }
 
 /* ------------------------------------------------------------------ */

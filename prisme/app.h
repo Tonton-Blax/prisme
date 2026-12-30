@@ -1,6 +1,6 @@
 #pragma once
 #include "plat.h"
-#define APP_NAME "PRISME"
+#define APP_NAME "SPREE"
 #define APP_SPLASH_RGB RGB(255, 169, 42)
 #define APP_SPLASH
 #define APP_CANVAS_PX (240u * 64u)

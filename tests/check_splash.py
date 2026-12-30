@@ -27,20 +27,20 @@ from PIL import Image, ImageDraw
 PAL565 = [0x2166, 0x10C4, 0xF759, 0xE508, 0xBA86]  # slate, ink, ivory, ochre, brick
 PAL_TO_IDX = {c: i for i, c in enumerate(PAL565)}
 
-# SHA-256 des 57 600 indices 0..4 produits par le prototype 8A pour chaque ms.
+# SHA-256 des 57 600 indices 0..4 produits par le splash SPREE pour chaque ms.
 # 558 ms est dans la tenue (>= 520 ms) : empreinte identique à celle du prototype à 520 et 650 ms.
 PROTO_IDX_SHA256 = {
-    0: "88657ef552d84187671a73eac878610c730e979e1c7f78c8c4b56d99f42a2d30",
-    62: "343ecf6257084554bfd79cfb5904e1ed292529aa7e1227541da5259c358f4609",
-    100: "8bf2e5015efbcf16984e0bd6396ceb5b11df2898a2a819a60a9db27e19b31a8c",
-    124: "54da7cff653d190b1364f3d1b46fd165bfe598581a217fbf5c19a1d43dd40e65",
-    186: "6bd4914187f0b37f5169355f511754f6b988db59c712c70952e57d0a68a5f667",
-    248: "bcaac3a4b94cc19b662a43f19183412ea7aba4341159420d39f4842713070bd5",
-    310: "cbe80a1f9b59af35279c0efdc1eb2ad44efafdb7bed9e2b00f585776a1084eb5",
-    372: "a3242113f861fa6d40a3e0705aac7bf209319a588956117c85b4810220c5edd9",
-    434: "f7bcc66960fa1911b9c42b279e90119397ed0d99edcf7e33e80d6442f9b979e6",
-    496: "79491335ff1f722fdd6f21bc77798421b7a8d48c65bd913601a61bcd06daabff",
-    558: "cee7197e3b2e9c78dc7658afa11a27cd563edd537920e08cf41abfa8a0812b40",
+    0: "aac007ed764094da2398834eedb1e35fda81bab1545fc86a93ff633690d0e0a5",
+    62: "962ff1bf0c4aca903c135a5c1bed8fc5bd01d47da25150c90267c9767359d378",
+    100: "c4429db6adceda9ddb33f33f9426d95d3ae5edfe3078394a0752fcf21ede9c84",
+    124: "b071912c5eae9b112100cd666cca7535f4000ae0a1c80c76882ad45792321052",
+    186: "285c2409835b882804ef1b41d5642e3e6b669534a237520a7675a860f3a1330b",
+    248: "a558d4b4a7040dc47c699683c164f33ae3c96724aa72b715c1bfefb90b2e4290",
+    310: "432f21a6186aed28b65156b90614b501e9fb28bf817f6d2289f50faf1d70a742",
+    372: "c39a30e5e2d8053e0069c5fd192017a8b1342a0963373cafe0268579cc121c67",
+    434: "c2b50aef26806f43f64e006669006a3c007f5e20e1468cc7d92c860f509f81d2",
+    496: "2fb3be858f915ca3d759014cde1cd13c9729e048b540bb0e5d1338064e479b34",
+    558: "d9308e27d7ca0b35aa04555b8053be0a33980ca08979ed6de60a09372e0d5320",
 }
 
 
@@ -90,7 +90,7 @@ def main() -> None:
         assert bad == 0, f"{name}: {bad} pixels hors des 5 aplats RGB565 du splash"
         ok = sha256(idx) == PROTO_IDX_SHA256[ms]
         report["prototype_phase_sha256_match"][name] = ok
-        assert ok, f"{name}: pixels différents du prototype 8A à {ms} ms"
+        assert ok, f"{name}: pixels différents du splash SPREE à {ms} ms"
 
     home_idle = load_rgb(outdir / "host_home_natural.png")
     assert load_rgb(outdir / "host_home_after_resets.png") == home_idle, (
